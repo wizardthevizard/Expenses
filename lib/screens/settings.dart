@@ -4,10 +4,12 @@ import '../core/money.dart';
 import '../data/backup.dart';
 import '../data/models.dart';
 import '../data/native.dart';
+import '../data/reminders.dart';
 import '../data/repo.dart';
 import '../sms/sms_ingest.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import 'categories.dart';
 import 'person_edit.dart';
 import 'sms_setup.dart';
 
@@ -18,12 +20,13 @@ class _SD {
   final bool lock;
   final bool sms;
   final bool notify;
+  final bool reminders;
   final List<Account> accounts;
   final List<Rule> rules;
   final Map<int, Category> cats;
   final Map<int, Person> people;
   final List<Person> recoverRules;
-  const _SD(this.name, this.upi, this.budget, this.lock, this.sms, this.notify, this.accounts, this.rules, this.cats, this.people,
+  const _SD(this.name, this.upi, this.budget, this.lock, this.sms, this.notify, this.reminders, this.accounts, this.rules, this.cats, this.people,
       this.recoverRules);
 }
 
@@ -40,6 +43,7 @@ class SettingsScreen extends StatelessWidget {
       await r.getBool('lock_enabled'),
       await r.getBool(SmsIngest.enabledKey) && await Native.hasSmsPermission(),
       await r.getBool('notify', fallback: true),
+      await r.getBool(ReminderSync.remindersKey, fallback: true),
       await r.accounts(),
       await r.rules(),
       await r.categoriesById(),
@@ -88,6 +92,7 @@ class SettingsScreen extends StatelessWidget {
     final now = DateTime.now();
     final name = 'tabs-${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}.tabsbackup';
     final ok = await Native.exportBackup(name, json, pw);
+    if (ok) await Repo.i.setSetting(ReminderSync.lastBackupKey, '${DateTime.now().millisecondsSinceEpoch}');
     if (context.mounted) {
       toast(context, ok ? 'Backup saved. Keep the password safe: without it the file cannot be opened.' : 'Backup cancelled');
     }
@@ -155,6 +160,12 @@ class SettingsScreen extends StatelessWidget {
                         final p = parsePaise(v);
                         await Repo.i.setSetting('monthly_budget', p == null || p <= 0 ? null : '$p');
                       },
+                    ),
+                    _Item(
+                      icon: Icons.category_outlined,
+                      title: 'Categories & budgets',
+                      value: 'Add categories, set a budget for each',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CategoriesScreen())),
                     ),
                   ]),
                   const SectionHeader('SMS capture'),
@@ -262,7 +273,25 @@ class SettingsScreen extends StatelessWidget {
                     },
                   ),
                   const SizedBox(height: 8),
+                  ToggleRow(
+                    icon: Icons.alarm,
+                    label: 'Reminders',
+                    sub: 'Dues, EMIs and a weekly backup nudge',
+                    value: d.reminders,
+                    onChanged: (v) async {
+                      await Repo.i.setBool(ReminderSync.remindersKey, v);
+                      if (v) await Native.requestNotificationPermission();
+                      await ReminderSync.sync();
+                    },
+                  ),
+                  const SizedBox(height: 8),
                   RowsCard(children: [
+                    const _Item(
+                      icon: Icons.verified_user_outlined,
+                      title: 'Automatic Google backup',
+                      value: 'On. Android backs Tabs up to your Google account, encrypted with your screen lock (Android 9+). '
+                          'Check under phone Settings → Google → Backup.',
+                    ),
                     _Item(
                       icon: Icons.cloud_upload_outlined,
                       title: 'Back up',

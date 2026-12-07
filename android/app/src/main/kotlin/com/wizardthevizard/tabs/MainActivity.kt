@@ -118,6 +118,10 @@ class MainActivity : FlutterActivity() {
                     getSharedPreferences("tabs", Context.MODE_PRIVATE).edit().putBoolean("notify", on).apply()
                     result.success(true)
                 }
+                "setReminders" -> {
+                    Reminders.save(this, call.argument<String>("json") ?: "[]")
+                    result.success(true)
+                }
                 "shareText" -> {
                     val i = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"

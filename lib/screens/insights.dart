@@ -17,7 +17,9 @@ class _ID {
   final Map<int, Category> cats;
   final Map<int, Person> people;
   final int budget;
-  const _ID(this.spent, this.income, this.prevSpent, this.byCat, this.byFor, this.months, this.cats, this.people, this.budget);
+  final Map<int, int> catBudgets;
+  const _ID(this.spent, this.income, this.prevSpent, this.byCat, this.byFor, this.months, this.cats, this.people, this.budget,
+      this.catBudgets);
 }
 
 class InsightsScreen extends StatefulWidget {
@@ -44,6 +46,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       await r.categoriesById(),
       await r.peopleById(),
       await r.getInt('monthly_budget') ?? 0,
+      await r.categoryBudgets(),
     );
   }
 
@@ -126,6 +129,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                       value: c.total,
                       max: maxCat,
                       leading: CategoryBadge(iconFor(d.cats[c.categoryId]?.icon ?? 'other'), size: 34),
+                      budget: d.catBudgets[c.categoryId],
                     ),
                 ]),
               ),

@@ -39,27 +39,24 @@
 5. The result is a **draft transaction** in the **Review inbox** (or auto-confirmed if the rule is trusted). A notification offers quick actions.
 6. When the user edits a draft, they get an offer to **"Remember this"**, which creates or updates a rule.
 
-## 4. Folder layout (planned)
+## 4. Folder layout
 
 ```
 lib/
-  main.dart
-  app/            # router, theme, app shell
-  core/           # money, dates, result types, utils
-  data/
-    db/           # drift tables, daos, migrations
-    sms/          # channel, parser, templates/, dedupe
-    backup/
-  domain/
-    models/
-    usecases/
-    rules/
-  features/
-    home/ transactions/ people/ dues/ loans/ insights/ review/ settings/ onboarding/
-  ui/             # design system: tokens, components
-android/app/src/main/kotlin/.../sms/   # SmsReceiver.kt, SmsInboxReader.kt, SmsPlugin.kt
-test/
-  sms_fixtures/   # real (masked) SMS samples + expected parse results
+  main.dart, app.dart        # entry, theme, lock overlay, bottom-nav shell
+  core/                      # money (paise, ₹ formatting), dates
+  data/                      # db.dart schema, repo.dart queries, models, backup, native bridge, reminders
+  sms/                       # sms_parser.dart (pure Dart), sms_ingest.dart (rules, dedupe, drafts)
+  domain/                    # emi.dart maths, loans.dart status
+  screens/                   # home, add_txn, transactions, people, person_*, dues, loans, review, insights,
+                             # settings, categories, sms_setup, onboarding, lock
+  ui/                        # tokens.dart (Mono), widgets.dart, pickers.dart
+android/app/src/main/kotlin/com/wizardthevizard/tabs/
+  MainActivity.kt            # MethodChannel tabs/native: SMS inbox, permissions, share, lock, backup crypto
+  SmsReceiver.kt             # new-SMS notification
+  Reminders.kt               # AlarmManager reminders + boot receiver
+test/                        # parser fixtures, money/EMI, dates
+tool/                        # patch_android.py (Gradle), fetch_fonts.sh
 ```
 
 ## 5. Testing

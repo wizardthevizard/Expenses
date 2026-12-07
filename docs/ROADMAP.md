@@ -1,5 +1,7 @@
 # Roadmap
 
+Status (Dec 2026): M0–M6 built; v0.1 builds on CI. Remaining: see the 'Later' row and README.
+
 | Milestone | Scope | Done when |
 |---|---|---|
 | **M0 — Plan** | Docs, repo, design direction chosen | Design picked + tokens in DESIGN.md |

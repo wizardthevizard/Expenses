@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android Auto Backup (Android 8–11). Backs up the database, settings and photos to the
+     user's own Google account; Android 9+ encrypts it with the phone's screen lock. -->
+<full-backup-content>
+    <include domain="database" path="." />
+    <include domain="sharedpref" path="." />
+    <include domain="file" path="." />
+    <exclude domain="file" path="flutter_assets" />
+</full-backup-content>

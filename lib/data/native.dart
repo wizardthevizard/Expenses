@@ -66,6 +66,9 @@ class Native {
   /// Whether the app was launched from a "review" notification.
   static Future<bool> launchedForReview() async => (await _call<bool>('launchedForReview')) ?? false;
 
+  /// Replaces the scheduled local reminders. Each item: {id, title, text, at}.
+  static Future<void> setReminders(String json) => _call('setReminders', {'json': json});
+
   static Future<void> setNotify(bool on) => _call('setNotify', {'on': on});
 
   static Future<void> shareText(String text) => _call('shareText', {'text': text});

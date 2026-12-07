@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'data/native.dart';
+import 'data/reminders.dart';
 import 'data/repo.dart';
 import 'screens/add_txn.dart';
 import 'screens/dues.dart';
@@ -40,6 +41,7 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
       Future.delayed(const Duration(seconds: 2), () => SmsIngest.scan());
     }));
     _subs.add(Native.openReview.stream.listen((_) => _openReview()));
+    Repo.i.changes.addListener(ReminderSync.schedule);
     _start();
   }
 
@@ -53,6 +55,7 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
     });
     if (onboarded) {
       unawaited(SmsIngest.scan());
+      unawaited(ReminderSync.sync());
       if (await Native.launchedForReview()) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _openReview());
       }
@@ -88,6 +91,7 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
     for (final s in _subs) {
       s.cancel();
     }
+    Repo.i.changes.removeListener(ReminderSync.schedule);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

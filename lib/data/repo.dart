@@ -141,6 +141,33 @@ class Repo {
     return id;
   }
 
+  Future<void> updateCategory(Category c) async {
+    await _db.update('categories', c.toMap(), where: 'id = ?', whereArgs: [c.id]);
+    _changed();
+  }
+
+  /// Deletes a category; its entries become uncategorised.
+  Future<void> deleteCategory(int id) async {
+    await _db.delete('categories', where: 'id = ?', whereArgs: [id]);
+    await _db.delete('settings', where: 'key = ?', whereArgs: ['budget_cat_$id']);
+    _changed();
+  }
+
+  /// Monthly budget per category id, in paise.
+  Future<Map<int, int>> categoryBudgets() async {
+    final rows = await _db.query('settings', where: "key LIKE 'budget_cat_%'");
+    final out = <int, int>{};
+    for (final r in rows) {
+      final id = int.tryParse((r['key'] as String).substring('budget_cat_'.length));
+      final v = int.tryParse((r['value'] as String?) ?? '');
+      if (id != null && v != null && v > 0) out[id] = v;
+    }
+    return out;
+  }
+
+  Future<void> setCategoryBudget(int categoryId, int? paise) =>
+      setSetting('budget_cat_$categoryId', paise == null || paise <= 0 ? null : '$paise');
+
   // ---------------------------------------------------------------- transactions
   Future<int> addTxn(Txn t) async {
     final id = await _db.transaction((tx) async {

@@ -38,6 +38,7 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
   bool _remember = true;
   bool _autoConfirm = false;
   bool _saving = false;
+  final List<_Part> _parts = [];
 
   List<Category> _cats = [];
   Map<int, Person> _people = {};
@@ -102,6 +103,9 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
   void dispose() {
     _amount.dispose();
     _note.dispose();
+    for (final x in _parts) {
+      x.amount.dispose();
+    }
     super.dispose();
   }
 
@@ -154,13 +158,21 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
       toast(context, 'Choose the loan this EMI belongs to');
       return;
     }
+    // Split parts (expenses only): each becomes its own entry.
+    final split = _kind == TxnKind.expense ? _parts.where((x) => (parsePaise(x.amount.text) ?? 0) > 0).toList() : <_Part>[];
+    final partsTotal = split.fold<int>(0, (a, x) => a + parsePaise(x.amount.text)!);
+    if (partsTotal > amount) {
+      toast(context, 'The parts add up to more than ${inr(amount)}');
+      return;
+    }
     setState(() => _saving = true);
     final usesCategory = _kind == TxnKind.expense || _kind == TxnKind.income;
     final base = widget.existing;
+    final note = _note.text.trim().isEmpty ? null : _note.text.trim();
     final t = Txn(
       id: base?.id,
       kind: _kind,
-      amount: amount,
+      amount: amount - partsTotal,
       at: _at,
       accountId: _accountId,
       categoryId: usesCategory ? _categoryId : null,
@@ -168,7 +180,7 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
       personId: TxnKind.needsPerson(_kind) || usesCategory ? _personId : null,
       forPersonId: _kind == TxnKind.expense ? _forId : null,
       recoverFromId: _kind == TxnKind.expense || _kind == TxnKind.emi ? _recoverId : null,
-      note: _note.text.trim().isEmpty ? null : _note.text.trim(),
+      note: note,
       status: 'confirmed',
       source: base?.source ?? 'manual',
       smsId: base?.smsId,
@@ -176,10 +188,46 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
       ref: base?.ref,
       dueDate: _kind == TxnKind.lend || _kind == TxnKind.borrow ? _due : null,
     );
-    if (base?.id == null) {
-      await Repo.i.addTxn(t);
+    final partTxns = [
+      for (final x in split)
+        Txn(
+          kind: TxnKind.expense,
+          amount: parsePaise(x.amount.text)!,
+          at: _at,
+          accountId: _accountId,
+          categoryId: x.categoryId ?? _categoryId,
+          counterparty: base?.counterparty,
+          forPersonId: x.forId,
+          recoverFromId: x.recoverId,
+          note: note == null ? 'Split' : '$note (split)',
+          source: base?.source ?? 'manual',
+        ),
+    ];
+    if (t.amount > 0) {
+      if (base?.id == null) {
+        await Repo.i.addTxn(t);
+      } else {
+        await Repo.i.updateTxn(t);
+      }
+      for (final p in partTxns) {
+        await Repo.i.addTxn(p);
+      }
     } else {
-      await Repo.i.updateTxn(t);
+      // The whole amount went into parts: the first part takes this entry's place.
+      final first = partTxns.first.copyWith(id: base?.id);
+      final firstFull = Txn(
+        id: first.id, kind: first.kind, amount: first.amount, at: first.at, accountId: first.accountId,
+        categoryId: first.categoryId, counterparty: first.counterparty, forPersonId: first.forPersonId,
+        recoverFromId: first.recoverFromId, note: first.note, source: first.source, smsId: base?.smsId, ref: base?.ref,
+      );
+      if (base?.id == null) {
+        await Repo.i.addTxn(firstFull);
+      } else {
+        await Repo.i.updateTxn(firstFull);
+      }
+      for (final p in partTxns.skip(1)) {
+        await Repo.i.addTxn(p);
+      }
     }
     if (_isDraft && _remember) await SmsIngest.remember(t, autoConfirm: _autoConfirm);
     if (!mounted) return;
@@ -267,6 +315,9 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
                               inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,+\-]'))],
                               style: T.display(52),
                               cursorColor: C.white,
+                              onChanged: (_) {
+                                if (_parts.isNotEmpty) setState(() {});
+                              },
                               decoration: const InputDecoration(
                                 border: InputBorder.none,
                                 hintText: '0',
@@ -422,6 +473,32 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
       gap();
     }
 
+    if (_kind == TxnKind.expense) {
+      for (var i = 0; i < _parts.length; i++) {
+        out.add(_partCard(i));
+        gap();
+      }
+      out.add(PillButton(
+        label: _parts.isEmpty ? 'Split this payment' : 'Add another part',
+        primary: false,
+        icon: Icons.call_split,
+        height: 44,
+        onTap: () => setState(() => _parts.add(_Part())),
+      ));
+      if (_parts.isNotEmpty) {
+        final total = evalExpression(_amount.text) ?? parsePaise(_amount.text) ?? 0;
+        final used = _parts.fold<int>(0, (a, x) => a + (parsePaise(x.amount.text) ?? 0));
+        out.add(Padding(
+          padding: const EdgeInsets.fromLTRB(4, 8, 4, 0),
+          child: Text(
+            used > total ? 'Parts are ${inr(used - total)} more than the total' : '${inr(total - used)} stays on this entry',
+            style: T.small.copyWith(color: used > total ? C.text : C.muted),
+          ),
+        ));
+      }
+      gap();
+    }
+
     if (_kind == TxnKind.emi) {
       if (_loans.isEmpty) {
         out.add(const Padding(
@@ -483,10 +560,99 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
     return out;
   }
 
+  Widget _partCard(int i) {
+    final x = _parts[i];
+    final f = _people[x.forId];
+    final cats = _cats.where((c) => c.kind == 'expense').toList();
+    return Panel(
+      radius: R.tile,
+      color: C.tile,
+      padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
+      child: Column(children: [
+        Row(children: [
+          Text('Part ${i + 1}', style: T.label),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              controller: x.amount,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              style: T.amountStrong.copyWith(fontSize: 18),
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(prefixText: '₹ ', hintText: '0', border: InputBorder.none, isDense: true),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Remove part',
+            icon: const Icon(Icons.close, size: 18, color: C.muted),
+            onPressed: () => setState(() {
+              _parts.removeAt(i).amount.dispose();
+            }),
+          ),
+        ]),
+        Row(children: [
+          Expanded(
+            child: PickerField(
+              label: 'For',
+              value: f?.name ?? 'Me',
+              onTap: () async {
+                final id = await pickPerson(context, title: 'This part was for');
+                if (id == null) return;
+                final p = await Repo.i.person(id);
+                final people = await Repo.i.peopleById();
+                setState(() {
+                  _people = people;
+                  if (p?.isMe == true) {
+                    x.forId = null;
+                    x.recoverId = null;
+                  } else {
+                    x.forId = id;
+                    x.recoverId = p?.recoverFromId;
+                  }
+                });
+              },
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: DropdownButtonHideUnderline(
+              child: DropdownButton<int?>(
+                value: x.categoryId,
+                isExpanded: true,
+                dropdownColor: C.panel,
+                hint: const Text('Category', style: T.label),
+                style: T.body,
+                items: [
+                  const DropdownMenuItem<int?>(value: null, child: Text('Same category', style: T.body)),
+                  for (final c in cats) DropdownMenuItem<int?>(value: c.id, child: Text(c.name, style: T.body)),
+                ],
+                onChanged: (v) => setState(() => x.categoryId = v),
+              ),
+            ),
+          ),
+        ]),
+        if (x.recoverId != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 4),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text('Recover from ${_people[x.recoverId]?.name ?? '?'}', style: T.small.copyWith(color: C.textSecondary)),
+            ),
+          ),
+      ]),
+    );
+  }
+
   Person? _me() {
     for (final p in _people.values) {
       if (p.isMe) return p;
     }
     return null;
   }
+}
+
+class _Part {
+  final TextEditingController amount = TextEditingController();
+  int? forId;
+  int? recoverId;
+  int? categoryId;
 }

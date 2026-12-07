@@ -620,11 +620,16 @@ class ShareBar extends StatelessWidget {
   final int value;
   final int max;
   final Widget? leading;
-  const ShareBar({super.key, required this.label, required this.value, required this.max, this.leading});
+  final int? budget; // when set, the bar shows value against this budget
+  const ShareBar({super.key, required this.label, required this.value, required this.max, this.leading, this.budget});
 
   @override
   Widget build(BuildContext context) {
-    final f = max == 0 ? 0.0 : (value / max).clamp(0.0, 1.0).toDouble();
+    final b = budget;
+    final over = b != null && value > b;
+    final f = b != null
+        ? (value / b).clamp(0.0, 1.0).toDouble()
+        : (max == 0 ? 0.0 : (value / max).clamp(0.0, 1.0).toDouble());
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(children: [
@@ -633,8 +638,9 @@ class ShareBar extends StatelessWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Expanded(child: Text(label, style: T.body, maxLines: 1, overflow: TextOverflow.ellipsis)),
-              Text(inr(value), style: T.amount),
+              Text(b == null ? inr(value) : '${inr(value)} / ${inr(b)}', style: over ? T.amountStrong : T.amount),
             ]),
+            if (over) Text('Over budget by ${inr(value - (b ?? 0))}', style: T.small.copyWith(color: C.text)),
             const SizedBox(height: 6),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
@@ -642,7 +648,12 @@ class ShareBar extends StatelessWidget {
                 Container(height: 6, color: const Color(0xFF1A1A1A)),
                 FractionallySizedBox(
                   widthFactor: f,
-                  child: Container(height: 6, decoration: const BoxDecoration(gradient: LinearGradient(colors: [C.warm, C.textSecondary]))),
+                  child: Container(
+                    height: 6,
+                    decoration: BoxDecoration(
+                      gradient: over ? whiteGradient : const LinearGradient(colors: [C.warm, C.textSecondary]),
+                    ),
+                  ),
                 ),
               ]),
             ),
