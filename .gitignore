@@ -28,3 +28,6 @@ test/sms_fixtures/private/
 # OS
 .DS_Store
 Thumbs.db
+
+# sync bundle from Claude
+.tabs-sync.tgz
