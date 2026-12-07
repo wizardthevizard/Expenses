@@ -1,5 +1,3 @@
-import 'dart:ui' show FontFeature;
-
 import 'package:flutter/material.dart';
 
 /// Design tokens for direction D · Mono. Keep in sync with docs/DESIGN.md.

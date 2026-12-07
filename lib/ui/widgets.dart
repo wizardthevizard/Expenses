@@ -43,18 +43,18 @@ IconData kindIcon(String kind) => switch (kind) {
 
 // ------------------------------------------------------------------ live data
 /// Loads data and reloads it whenever the repository changes.
-class Live<T> extends StatefulWidget {
-  final Future<T> Function() load;
-  final Widget Function(BuildContext context, T data) builder;
+class Live<V> extends StatefulWidget {
+  final Future<V> Function() load;
+  final Widget Function(BuildContext context, V data) builder;
   final Widget? loading;
   const Live({super.key, required this.load, required this.builder, this.loading});
 
   @override
-  State<Live<T>> createState() => _LiveState<T>();
+  State<Live<V>> createState() => _LiveState<V>();
 }
 
-class _LiveState<T> extends State<Live<T>> {
-  T? _data;
+class _LiveState<V> extends State<Live<V>> {
+  V? _data;
   bool _has = false;
   Object? _error;
   int _gen = 0;
@@ -67,7 +67,7 @@ class _LiveState<T> extends State<Live<T>> {
   }
 
   @override
-  void didUpdateWidget(covariant Live<T> oldWidget) {
+  void didUpdateWidget(covariant Live<V> oldWidget) {
     super.didUpdateWidget(oldWidget);
     _reload();
   }
@@ -109,7 +109,7 @@ class _LiveState<T> extends State<Live<T>> {
             child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: C.muted))),
           );
     }
-    return widget.builder(context, _data as T);
+    return widget.builder(context, _data as V);
   }
 }
 
