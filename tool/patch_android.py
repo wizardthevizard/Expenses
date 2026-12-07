@@ -35,6 +35,12 @@ def patch_kts(p: pathlib.Path) -> None:
     s = "import java.util.Properties\n" + s
     s = s.replace("\nandroid {", SIGNING_KTS + "\nandroid {", 1)
     signing = '''
+    lint {
+        // AGP's release lint has crashed on CI (JavaDocParser NoSuchMethodError); not needed for this app.
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     signingConfigs {
         create("release") {
             if (tabsKeyProps.getProperty("storeFile") != null) {

@@ -76,7 +76,7 @@ jobs:
         run: |
           [ -f ci.log ] || exit 0
           grep -E "^e: |error:|error •|Error:|What went wrong|^> |Exception|\\.kt:[0-9]|\\.dart:[0-9]+:[0-9]+|\\[!\\]|FAILED" ci.log \
-            | grep -v "Downloading" | head -60 | cut -c1-400 > errs.txt || true
+            | grep -v -E "Downloading|info •|warning •" | head -60 | cut -c1-400 > errs.txt || true
           split -l 12 errs.txt chunk_
           for f in chunk_*; do
             [ -f "$f" ] || continue
