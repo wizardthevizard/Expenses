@@ -36,9 +36,18 @@ Light, soft pastel bento with avatars front and centre, chat-bubble dues, rounde
 - Bg `#F5F3FF` · Card `#FFFFFF` · Violet `#6B4EFF` · Peach `#FFB38A` · Mint `#7ED8B2` · Ink `#16131F`
 - Display + UI: *Bricolage Grotesque*
 
+### D — "Mono" (black & white, smart-home panel)
+Based on a user-supplied reference: a dark smart-home AC control panel. Pure black ground with near-black rounded panels, hairline grey borders, soft inner highlights, a warm-grey gradient slider with a white pill knob, and white pill toggles. Monochrome only: no hue accent; emphasis comes from white versus grey.
+- Ground `#000000` · Panel `#0B0B0B` · Tile `#0F0F0F` · Border `#222222` · Divider `#1C1C1C`
+- Text `#F4F4F2` · Secondary `#C8C8C4` · Muted `#8C8C89`
+- Warm grey (slider/toggle fill) `#6E6A64 → #3A3835` · Knob/primary button `#FFFFFF → #D9D9D6`
+- Radius: panels 30, cards 24, tiles 18, pills full
+- Font: *Barlow* (DIN-like numerals), weights 400/500/600
+- Since colour can't signal state, money in vs out is shown by sign (+/−) and weight (in = semibold), never by colour alone.
+
 ## 3. Chosen direction
 
-**TBD.** Once chosen, final tokens go here and in `lib/ui/tokens.dart`.
+**Leaning D — Mono** (user prefers black & white). Final tokens go here and in `lib/ui/tokens.dart` once confirmed.
 
 ## 4. Fixed across all directions
 
