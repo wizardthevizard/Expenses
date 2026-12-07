@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/money.dart';
 import '../data/backup.dart';
+import '../data/csv_export.dart';
 import '../data/models.dart';
 import '../data/native.dart';
 import '../data/reminders.dart';
@@ -10,6 +11,7 @@ import '../sms/sms_ingest.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'categories.dart';
+import 'recurring.dart';
 import 'person_edit.dart';
 import 'sms_setup.dart';
 
@@ -162,6 +164,12 @@ class SettingsScreen extends StatelessWidget {
                       },
                     ),
                     _Item(
+                      icon: Icons.event_repeat,
+                      title: 'Repeating payments',
+                      value: 'Rent, recharge, subscriptions',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RecurringScreen())),
+                    ),
+                    _Item(
                       icon: Icons.category_outlined,
                       title: 'Categories & budgets',
                       value: 'Add categories, set a budget for each',
@@ -299,6 +307,15 @@ class SettingsScreen extends StatelessWidget {
                       onTap: () => _export(context),
                     ),
                     _Item(icon: Icons.restore, title: 'Restore', value: 'From a .tabsbackup file', onTap: () => _import(context)),
+                    _Item(
+                      icon: Icons.table_chart_outlined,
+                      title: 'Export to CSV',
+                      value: 'All entries, opens in Excel or Google Sheets',
+                      onTap: () async {
+                        final ok = await CsvExport.save();
+                        if (context.mounted) toast(context, ok ? 'CSV saved' : 'Export cancelled');
+                      },
+                    ),
                   ]),
                   const SizedBox(height: 24),
                   const Center(child: Text('Tabs 0.1 · data stays on this phone', style: T.small)),

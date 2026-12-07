@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/dates.dart';
 import '../core/money.dart';
+import '../data/csv_export.dart';
 import '../data/models.dart';
 import '../data/repo.dart';
 import '../ui/tokens.dart';
@@ -48,7 +49,17 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
       backgroundColor: C.ground,
       body: SafeArea(
         child: Column(children: [
-          const ScreenHeader('All entries'),
+          ScreenHeader('All entries', actions: [
+            RoundButton(
+              icon: Icons.file_download_outlined,
+              tooltip: 'Export this month as CSV',
+              onTap: () async {
+                final ok = await CsvExport.save(
+                    from: _month, to: nextMonthStart(_month), label: '${_month.year}-${two(_month.month)}');
+                if (context.mounted) toast(context, ok ? 'CSV saved' : 'Export cancelled');
+              },
+            ),
+          ]),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Row(children: [
@@ -74,7 +85,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
             child: TextField(
               style: T.body,
-              decoration: fieldDecoration('Search', hint: 'Note or merchant', suffix: const Icon(Icons.search, color: C.muted)),
+              decoration: fieldDecoration('Search', hint: 'Note, merchant or #tag', suffix: const Icon(Icons.search, color: C.muted)),
               onChanged: (v) => setState(() => _search = v),
             ),
           ),

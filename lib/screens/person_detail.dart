@@ -9,6 +9,7 @@ import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'add_txn.dart';
 import 'person_edit.dart';
+import 'statement.dart';
 
 class _PD {
   final Person person;
@@ -148,7 +149,7 @@ class PersonDetailScreen extends StatelessWidget {
                           label: owesMe ? 'Share statement' : 'Lend money',
                           icon: owesMe ? Icons.ios_share : Icons.north_east,
                           onTap: owesMe
-                              ? () => _share(context, d)
+                              ? () => _open(context, StatementScreen(personId: personId))
                               : () => _open(context, AddTxnScreen(initialKind: TxnKind.lend, initialPersonId: personId)),
                         ),
                       ),

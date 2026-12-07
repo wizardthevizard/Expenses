@@ -29,8 +29,9 @@ class _HomeData {
   final Map<int, Person> people;
   final Map<int, Category> cats;
   final bool smsOn;
+  final bool hide;
   const _HomeData(this.monthSpend, this.budget, this.week, this.theyOwe, this.iOwe, this.drafts, this.nextEmi, this.hasLoans,
-      this.recent, this.people, this.cats, this.smsOn);
+      this.recent, this.people, this.cats, this.smsOn, this.hide);
 }
 
 Future<_HomeData> _load() async {
@@ -54,7 +55,7 @@ Future<_HomeData> _load() async {
     if (n != null && (next == null || n.due.isBefore(next))) next = n.due;
   }
   return _HomeData(spend, budget, week, they, i, drafts, next, loans.isNotEmpty, await r.recent(limit: 6),
-      await r.peopleById(), await r.categoriesById(), await r.getBool(SmsIngest.enabledKey) && await Native.hasSmsPermission());
+      await r.peopleById(), await r.categoriesById(), await r.getBool(SmsIngest.enabledKey) && await Native.hasSmsPermission(), await r.getBool('hide_amounts'));
 }
 
 class HomeScreen extends StatelessWidget {
@@ -71,6 +72,7 @@ class HomeScreen extends StatelessWidget {
         final now = DateTime.now();
         final pct = d.budget > 0 ? (d.monthSpend * 100 / d.budget).round() : null;
         final pace = d.budget > 0 ? d.budget ~/ daysInMonth(now) : null;
+        String m(int v) => d.hide ? '₹ ••••' : inr(v);
         return RefreshIndicator(
           color: C.white,
           backgroundColor: C.raised,
@@ -90,6 +92,12 @@ class HomeScreen extends StatelessWidget {
                     const SizedBox(width: 6),
                     Text('Day ${now.day}', style: T.bodyStrong.copyWith(fontSize: 16)),
                     const Spacer(),
+                    RoundButton(
+                      icon: d.hide ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                      tooltip: d.hide ? 'Show amounts' : 'Hide amounts',
+                      onTap: () => Repo.i.setBool('hide_amounts', !d.hide),
+                    ),
+                    const SizedBox(width: 8),
                     RoundButton(icon: Icons.tune, tooltip: 'Settings', onTap: () => _push(context, const SettingsScreen())),
                   ]),
                   const SizedBox(height: 14),
@@ -100,21 +108,21 @@ class HomeScreen extends StatelessWidget {
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
                       alignment: Alignment.centerLeft,
-                      child: Text(inr(d.monthSpend), style: T.display(60)),
+                      child: Text(m(d.monthSpend), style: T.display(60)),
                     ),
                   ),
                   const SizedBox(height: 6),
                   Row(children: [
                     Expanded(
                       child: Text(
-                        pct != null ? '$pct% of ${inr(d.budget)} budget' : 'No budget set',
+                        pct != null ? (d.hide ? '$pct% of budget' : '$pct% of ${inr(d.budget)} budget') : 'No budget set',
                         style: T.label,
                       ),
                     ),
                     const Text('Last 7 days', style: T.label),
                   ]),
                   const SizedBox(height: 14),
-                  WeekBars(values: d.week, pace: pace),
+                  if (!d.hide) WeekBars(values: d.week, pace: pace) else const SizedBox(height: 8),
                   const SizedBox(height: 16),
                   ToggleRow(
                     icon: Icons.mail_outline,
@@ -137,13 +145,13 @@ class HomeScreen extends StatelessWidget {
                   child: StatTile(
                     icon: Icons.south,
                     label: "You'll get",
-                    value: inr(d.theyOwe),
+                    value: m(d.theyOwe),
                     onTap: () => onOpenTab(2),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: StatTile(icon: Icons.north, label: 'You owe', value: inr(d.iOwe), onTap: () => onOpenTab(2)),
+                  child: StatTile(icon: Icons.north, label: 'You owe', value: m(d.iOwe), onTap: () => onOpenTab(2)),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -179,6 +187,7 @@ class HomeScreen extends StatelessWidget {
                       people: d.people,
                       cats: d.cats,
                       showDate: true,
+                      hideAmount: d.hide,
                       onTap: () => _push(context, AddTxnScreen(existing: t)),
                     ),
                 ]),

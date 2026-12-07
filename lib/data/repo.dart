@@ -264,9 +264,15 @@ class Repo {
       args.add(kind);
     }
     if (search != null && search.trim().isNotEmpty) {
-      where.write(' AND (note LIKE ? OR counterparty LIKE ?)');
-      final q = '%${search.trim()}%';
-      args..add(q)..add(q);
+      final raw = search.trim();
+      if (raw.startsWith('#') && raw.length > 1) {
+        where.write(' AND tags LIKE ?');
+        args.add('%,${raw.substring(1).toLowerCase()},%');
+      } else {
+        where.write(' AND (note LIKE ? OR counterparty LIKE ? OR tags LIKE ?)');
+        final q = '%$raw%';
+        args..add(q)..add(q)..add(q);
+      }
     }
     return (await _db.query('txns', where: where.toString(), whereArgs: args, orderBy: 'at DESC, id DESC'))
         .map(Txn.fromMap)
@@ -414,10 +420,51 @@ class Repo {
     _changed();
   }
 
+  /// Regular instalments (prepayments excluded).
   Future<List<Txn>> loanPayments(int loanId) async => (await _db.query('txns',
-          where: "loan_id = ? AND status = 'confirmed'", whereArgs: [loanId], orderBy: 'at'))
+          where: "loan_id = ? AND status = 'confirmed' AND (ref IS NULL OR ref != 'prepay')",
+          whereArgs: [loanId],
+          orderBy: 'at'))
       .map(Txn.fromMap)
       .toList();
+
+  Future<List<Txn>> loanPrepayments(int loanId) async => (await _db.query('txns',
+          where: "loan_id = ? AND status = 'confirmed' AND ref = 'prepay'", whereArgs: [loanId], orderBy: 'at'))
+      .map(Txn.fromMap)
+      .toList();
+
+  /// Every confirmed entry, oldest first (for CSV export).
+  Future<List<Txn>> allTxns({DateTime? from, DateTime? to}) async {
+    final where = StringBuffer("status = 'confirmed'");
+    final args = <Object?>[];
+    if (from != null) {
+      where.write(' AND at >= ?');
+      args.add(from.millisecondsSinceEpoch);
+    }
+    if (to != null) {
+      where.write(' AND at < ?');
+      args.add(to.millisecondsSinceEpoch);
+    }
+    return (await _db.query('txns', where: where.toString(), whereArgs: args, orderBy: 'at, id')).map(Txn.fromMap).toList();
+  }
+
+  // ---------------------------------------------------------------- recurring
+  Future<List<Recurring>> recurring() async =>
+      (await _db.query('recurring', orderBy: 'active DESC, next_at')).map(Recurring.fromMap).toList();
+
+  Future<void> saveRecurring(Recurring r) async {
+    if (r.id == null) {
+      await _db.insert('recurring', r.toMap());
+    } else {
+      await _db.update('recurring', r.toMap(), where: 'id = ?', whereArgs: [r.id]);
+    }
+    _changed();
+  }
+
+  Future<void> deleteRecurring(int id) async {
+    await _db.delete('recurring', where: 'id = ?', whereArgs: [id]);
+    _changed();
+  }
 
   // ---------------------------------------------------------------- rules
   Future<List<Rule>> rules() async => (await _db.query('rules', orderBy: 'hits DESC')).map(Rule.fromMap).toList();

@@ -1,11 +1,13 @@
 import 'dart:convert';
 
+import 'package:sqflite/sqflite.dart';
+
 import 'db.dart';
 import 'repo.dart';
 
 /// Whole-database export/import as JSON (encrypted on the Kotlin side).
 class Backup {
-  static const tables = ['settings', 'people', 'accounts', 'categories', 'sms', 'loans', 'txns', 'dues', 'settlements', 'rules'];
+  static const tables = ['settings', 'people', 'accounts', 'categories', 'sms', 'loans', 'txns', 'dues', 'settlements', 'rules', 'recurring'];
 
   static Future<String> exportJson() async {
     final db = AppDb.instance.db;
@@ -34,7 +36,9 @@ class Backup {
           final rows = t[name];
           if (rows is! List) continue;
           for (final r in rows) {
-            if (r is Map) await tx.insert(name, Map<String, Object?>.from(r));
+            if (r is Map) {
+              await tx.insert(name, Map<String, Object?>.from(r), conflictAlgorithm: ConflictAlgorithm.replace);
+            }
           }
         }
       });

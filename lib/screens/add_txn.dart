@@ -1,5 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../core/dates.dart';
 import '../core/money.dart';
@@ -27,6 +32,8 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
   late String _kind;
   final _amount = TextEditingController();
   final _note = TextEditingController();
+  final _tags = TextEditingController();
+  String? _receipt;
   DateTime _at = DateTime.now();
   DateTime? _due;
   int? _categoryId;
@@ -59,6 +66,8 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
     if (e != null) {
       _amount.text = (e.amount / 100).toStringAsFixed(e.amount % 100 == 0 ? 0 : 2);
       _note.text = e.note ?? '';
+      _tags.text = e.tags.join(', ');
+      _receipt = e.receiptPath;
       _at = e.at;
       _due = e.dueDate;
       _categoryId = e.categoryId;
@@ -103,6 +112,7 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
   void dispose() {
     _amount.dispose();
     _note.dispose();
+    _tags.dispose();
     for (final x in _parts) {
       x.amount.dispose();
     }
@@ -187,6 +197,8 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
       loanId: _kind == TxnKind.emi || _kind == TxnKind.income ? _loanId : null,
       ref: base?.ref,
       dueDate: _kind == TxnKind.lend || _kind == TxnKind.borrow ? _due : null,
+      receiptPath: _receipt,
+      tags: Txn.parseTags(_tags.text.replaceAll('#', '')),
     );
     final partTxns = [
       for (final x in split)
@@ -337,6 +349,14 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
                         textCapitalization: TextCapitalization.sentences,
                         decoration: fieldDecoration('Note', hint: 'e.g. Snacks, DMart groceries'),
                       ),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _tags,
+                        style: T.body,
+                        decoration: fieldDecoration('Tags (optional)', hint: 'trip-goa, college'),
+                      ),
+                      const SizedBox(height: 10),
+                      _receiptRow(),
                       if (_isDraft) ...[
                         const SizedBox(height: 14),
                         ToggleRow(
@@ -558,6 +578,67 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
       ));
     }
     return out;
+  }
+
+  Future<void> _pickReceipt(ImageSource src) async {
+    final f = await ImagePicker().pickImage(source: src, maxWidth: 1600, imageQuality: 80);
+    if (f == null) return;
+    final dir = await getApplicationDocumentsDirectory();
+    final folder = Directory(p.join(dir.path, 'receipts'));
+    if (!folder.existsSync()) folder.createSync(recursive: true);
+    final dest = p.join(folder.path, 'r_${DateTime.now().millisecondsSinceEpoch}.jpg');
+    await File(f.path).copy(dest);
+    setState(() => _receipt = dest);
+  }
+
+  Widget _receiptRow() {
+    final path = _receipt;
+    if (path != null && File(path).existsSync()) {
+      return Row(children: [
+        GestureDetector(
+          onTap: () => showDialog<void>(
+            context: context,
+            builder: (d) => Dialog(
+              backgroundColor: Colors.black,
+              insetPadding: const EdgeInsets.all(12),
+              child: InteractiveViewer(child: Image.file(File(path))),
+            ),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Image.file(File(path), width: 64, height: 64, fit: BoxFit.cover),
+          ),
+        ),
+        const SizedBox(width: 12),
+        const Expanded(child: Text('Receipt attached · tap to view', style: T.label)),
+        IconButton(
+          tooltip: 'Remove receipt',
+          icon: const Icon(Icons.close, color: C.muted, size: 18),
+          onPressed: () => setState(() => _receipt = null),
+        ),
+      ]);
+    }
+    return Row(children: [
+      Expanded(
+        child: PillButton(
+          label: 'Receipt photo',
+          primary: false,
+          height: 44,
+          icon: Icons.photo_camera_outlined,
+          onTap: () => _pickReceipt(ImageSource.camera),
+        ),
+      ),
+      const SizedBox(width: 8),
+      Expanded(
+        child: PillButton(
+          label: 'From gallery',
+          primary: false,
+          height: 44,
+          icon: Icons.photo_library_outlined,
+          onTap: () => _pickReceipt(ImageSource.gallery),
+        ),
+      ),
+    ]);
   }
 
   Widget _partCard(int i) {

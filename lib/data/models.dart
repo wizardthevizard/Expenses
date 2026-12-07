@@ -173,6 +173,8 @@ class Txn {
   final int? loanId;
   final String? ref;
   final DateTime? dueDate; // for lend / borrow
+  final String? receiptPath;
+  final List<String> tags;
 
   const Txn({
     this.id,
@@ -192,9 +194,14 @@ class Txn {
     this.loanId,
     this.ref,
     this.dueDate,
+    this.receiptPath,
+    this.tags = const [],
   });
 
   bool get isDraft => status == 'draft';
+
+  static List<String> parseTags(String? raw) =>
+      (raw ?? '').split(',').map((t) => t.trim().toLowerCase()).where((t) => t.isNotEmpty).toList();
 
   factory Txn.fromMap(Map<String, Object?> m) => Txn(
         id: m['id'] as int?,
@@ -214,6 +221,8 @@ class Txn {
         loanId: m['loan_id'] as int?,
         ref: m['ref'] as String?,
         dueDate: m['due_date'] == null ? null : DateTime.fromMillisecondsSinceEpoch(m['due_date'] as int),
+        receiptPath: m['receipt_path'] as String?,
+        tags: parseTags(m['tags'] as String?),
       );
 
   Map<String, Object?> toMap() => {
@@ -234,6 +243,9 @@ class Txn {
         'loan_id': loanId,
         'ref': ref,
         'due_date': dueDate?.millisecondsSinceEpoch,
+        'receipt_path': receiptPath,
+        // Stored as ",a,b," so LIKE '%,a,%' finds a tag exactly.
+        'tags': tags.isEmpty ? null : ',${tags.join(',')},',
       };
 
   Txn copyWith({
@@ -276,6 +288,8 @@ class Txn {
         loanId: clearLoan ? null : (loanId ?? this.loanId),
         ref: ref,
         dueDate: clearDue ? null : (dueDate ?? this.dueDate),
+        receiptPath: receiptPath,
+        tags: tags,
       );
 }
 
@@ -463,4 +477,66 @@ class SmsRecord {
         receivedAt: DateTime.fromMillisecondsSinceEpoch(m['received_at'] as int),
         status: m['status'] as String? ?? 'parsed',
       );
+}
+
+class Recurring {
+  final int? id;
+  final String name;
+  final String kind; // expense | income
+  final int amount;
+  final int? categoryId;
+  final int? accountId;
+  final int? forPersonId;
+  final int? recoverFromId;
+  final String every; // weekly | monthly | yearly
+  final DateTime nextAt;
+  final bool autoAdd; // true: saved directly; false: lands in Review
+  final bool active;
+
+  const Recurring({
+    this.id,
+    required this.name,
+    this.kind = 'expense',
+    required this.amount,
+    this.categoryId,
+    this.accountId,
+    this.forPersonId,
+    this.recoverFromId,
+    this.every = 'monthly',
+    required this.nextAt,
+    this.autoAdd = false,
+    this.active = true,
+  });
+
+  factory Recurring.fromMap(Map<String, Object?> m) => Recurring(
+        id: m['id'] as int?,
+        name: m['name'] as String,
+        kind: m['kind'] as String? ?? 'expense',
+        amount: m['amount'] as int,
+        categoryId: m['category_id'] as int?,
+        accountId: m['account_id'] as int?,
+        forPersonId: m['for_person_id'] as int?,
+        recoverFromId: m['recover_from_id'] as int?,
+        every: m['every'] as String? ?? 'monthly',
+        nextAt: DateTime.fromMillisecondsSinceEpoch(m['next_at'] as int),
+        autoAdd: (m['auto_add'] as int? ?? 0) == 1,
+        active: (m['active'] as int? ?? 1) == 1,
+      );
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'name': name,
+        'kind': kind,
+        'amount': amount,
+        'category_id': categoryId,
+        'account_id': accountId,
+        'for_person_id': forPersonId,
+        'recover_from_id': recoverFromId,
+        'every': every,
+        'next_at': nextAt.millisecondsSinceEpoch,
+        'auto_add': autoAdd ? 1 : 0,
+        'active': active ? 1 : 0,
+      };
+
+  static String everyLabel(String e) => switch (e) { 'weekly' => 'Every week', 'yearly' => 'Every year', _ => 'Every month' };
 }

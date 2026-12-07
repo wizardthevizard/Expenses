@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 
@@ -21,6 +22,9 @@ class Native {
   /// Fires when the user taps a "review" notification.
   static final StreamController<void> openReview = StreamController<void>.broadcast();
 
+  /// Fires when the home-screen widget's "+" is tapped.
+  static final StreamController<void> openAdd = StreamController<void>.broadcast();
+
   static void init() {
     _ch.setMethodCallHandler((call) async {
       switch (call.method) {
@@ -28,6 +32,8 @@ class Native {
           smsArrived.add(null);
         case 'openReview':
           openReview.add(null);
+        case 'openAdd':
+          openAdd.add(null);
       }
       return null;
     });
@@ -65,6 +71,27 @@ class Native {
 
   /// Whether the app was launched from a "review" notification.
   static Future<bool> launchedForReview() async => (await _call<bool>('launchedForReview')) ?? false;
+
+  static Future<bool> launchedForAdd() async => (await _call<bool>('launchedForAdd')) ?? false;
+
+  /// Updates the home-screen widget text.
+  static Future<void> updateWidget(String amount, String label) =>
+      _call('updateWidget', {'amount': amount, 'label': label});
+
+  /// Asks where to save a text file (CSV etc.). True if saved.
+  static Future<bool> saveFile(String name, String mime, String content) async =>
+      (await _call<bool>('saveFile', {'name': name, 'mime': mime, 'content': content})) ?? false;
+
+  /// Saves a PNG to Pictures/Tabs and opens the share sheet. False if not possible (Android < 10).
+  static Future<bool> shareImage(Uint8List bytes, String name, {String text = ''}) async =>
+      (await _call<bool>('shareImage', {'bytes': bytes, 'name': name, 'text': text})) ?? false;
+
+  /// Opens the contact picker. Returns {name, phone} or null.
+  static Future<Map<String, String>?> pickContact() async {
+    final m = await _call<Map<Object?, Object?>>('pickContact');
+    if (m == null) return null;
+    return {'name': (m['name'] as String?) ?? '', 'phone': (m['phone'] as String?) ?? ''};
+  }
 
   /// Replaces the scheduled local reminders. Each item: {id, title, text, at}.
   static Future<void> setReminders(String json) => _call('setReminders', {'json': json});

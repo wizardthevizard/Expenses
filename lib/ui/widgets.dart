@@ -385,7 +385,9 @@ class TxnRow extends StatelessWidget {
   final Map<int, Category> cats;
   final VoidCallback? onTap;
   final bool showDate;
-  const TxnRow({super.key, required this.t, required this.people, required this.cats, this.onTap, this.showDate = false});
+  final bool hideAmount;
+  const TxnRow(
+      {super.key, required this.t, required this.people, required this.cats, this.onTap, this.showDate = false, this.hideAmount = false});
 
   String get title {
     final cat = cats[t.categoryId];
@@ -414,6 +416,7 @@ class TxnRow extends StatelessWidget {
     if (cat != null && TxnKind.label(t.kind) != cat.name) parts.add(cat.name);
     if (cat == null) parts.add(TxnKind.label(t.kind));
     if (t.source == 'sms') parts.add('SMS');
+    if (t.tags.isNotEmpty) parts.add(t.tags.map((x) => '#$x').join(' '));
     parts.add(showDate ? '${relativeDay(t.at)}, ${timeOfDay(t.at)}' : timeOfDay(t.at));
     return parts.join(' · ');
   }
@@ -443,7 +446,7 @@ class TxnRow extends StatelessWidget {
             ]),
           ),
           const SizedBox(width: 8),
-          Text(inr(out ? -t.amount : t.amount, sign: !out),
+          Text(hideAmount ? '₹ ••••' : inr(out ? -t.amount : t.amount, sign: !out),
               style: out ? T.amount : T.amountStrong),
         ]),
       ),

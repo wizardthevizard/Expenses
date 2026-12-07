@@ -1,120 +1,35 @@
 # Data Model (SQLite via sqflite)
 
-All amounts are `INTEGER` paise. All timestamps are `INTEGER` epoch millis (UTC); display in IST.
+Source of truth: `lib/data/db.dart` (schema) and `lib/data/repo.dart` (queries).
+Amounts are `INTEGER` paise. Timestamps are `INTEGER` epoch millis.
 
-## Tables
-
-### accounts
-| col | type | notes |
+| Table | Purpose | Key columns |
 |---|---|---|
-| id | int pk | |
-| name | text | "HDFC Savings", "Cash" |
-| type | enum | bank, cash, credit_card, wallet |
-| opening_balance | int | paise |
-| sms_sender_pattern | text? | e.g. `HDFCBK` |
-| last4 | text? | account/card last 4 digits, used to match SMS |
-| color, icon | text | |
-| archived | bool | |
+| `settings` | Key/value settings | `my_name`, `my_upi`, `monthly_budget`, `budget_cat_<id>`, `sms_enabled`, `sms_last_scan`, `lock_enabled`, `reminders_enabled`, `last_backup`, `onboarded`, `hide_amounts` |
+| `people` | Everyone you deal with. Row 1 is **Me**; one **Household** row | `name`, `photo_path`, `relation`, `phone`, `upi_ids` (comma list), `recover_from_id` → people (the "Dad rule"), `archived` |
+| `accounts` | Cash, bank, card, wallet | `type`, `last4` (matched against SMS), `opening_balance` |
+| `categories` | Spending / income categories | `kind`, `icon` (key in `ui/widgets.dart`) |
+| `sms` | Every bank SMS seen once (for dedupe and re-parsing) | `android_id` UNIQUE, `sender`, `body`, `status` parsed/ignored |
+| `txns` | All money movements | `kind` (expense, income, lend, borrow, repay_in, repay_out, emi), `amount`, `at`, `account_id`, `category_id`, `counterparty`, `person_id`, `for_person_id`, `recover_from_id`, `status` draft/confirmed, `source` manual/sms/recurring, `sms_id`, `loan_id`, `ref`, `due_date`, `receipt_path`, `tags` |
+| `dues` | One receivable/payable, created by a confirmed txn | `person_id`, `direction` they_owe_me / i_owe_them, `amount`, `txn_id` (cascade), `reason` lent / borrowed / on_behalf, `due_date` |
+| `settlements` | Repayments allocated to dues (oldest first) | `due_id`, `txn_id`, `amount` |
+| `loans` | Formal loans | `direction` taken/given, `principal`, `rate_bp`, `interest_type` reducing/simple/none, `start`, `tenure_months`, `emi`, `sms_hint`, `closed` |
+| `loan_prepayments` | Extra principal paid on a loan | `loan_id`, `amount`, `at` |
+| `rules` | Learned from reviewed SMS | `match_field` vpa/counterparty, `match_value`, `category_id`, `person_id`, `for_person_id`, `kind`, `auto_confirm`, `hits` |
+| `recurring` | Repeating payments (rent, recharge, subscriptions) | template fields, `every` monthly/weekly/yearly, `next_at`, `active` |
 
-### categories
-| id | name | type (expense/income) | parent_id? | icon | color | is_household bool |
+## How dues work
 
-### people
-| col | type | notes |
-|---|---|---|
-| id | int pk | |
-| name | text | |
-| photo_path | text? | local file |
-| relation | text? | Dad, Brother, Friend… |
-| phone | text? | |
-| upi_ids | text (json list) | for SMS matching |
-| group_id | int? | |
-| is_me | bool | one row for "Me" |
+- Expense with `recover_from_id` → due `they_owe_me` (reason `on_behalf`).
+- Lend → `they_owe_me`; Borrow → `i_owe_them`.
+- Got back / Paid back → settlements against that person's oldest open dues.
+- Outstanding = `dues.amount − Σ settlements`. Balances are always computed, never stored.
+- Editing or deleting a txn removes and re-applies its dues and settlements in one DB transaction.
 
-### transactions
-| col | type | notes |
-|---|---|---|
-| id | int pk | |
-| kind | enum | expense, income, transfer, lend, borrow, repayment_in, repayment_out, settlement_in |
-| amount | int | paise, always positive |
-| occurred_at | int | |
-| account_id | fk | |
-| to_account_id | fk? | for transfers |
-| category_id | fk? | |
-| counterparty | text? | merchant / VPA as seen |
-| person_id | fk? | who you paid/received from (lend, repay) |
-| **for_person_id** | fk? | whom the spend was *for* (null = me) |
-| **recover_from_person_id** | fk? | who owes it back (Dad rule) |
-| note | text? | |
-| status | enum | draft, confirmed |
-| source | enum | manual, sms, recurring |
-| sms_id | fk? | → sms_messages |
-| loan_id | fk? | EMI / loan disbursal |
-| parent_id | fk? | for split children |
-| receipt_path | text? | |
-| created_at, updated_at | int | |
+## Split payments
 
-### dues  *(one row per receivable/payable item; drives the "who owes" screens)*
-| col | type | notes |
-|---|---|---|
-| id | int pk | |
-| person_id | fk | who owes / is owed |
-| direction | enum | they_owe_me, i_owe_them |
-| amount | int | original amount |
-| source_txn_id | fk | the lend or the on-behalf purchase |
-| due_date | int? | |
-| reason | enum | lent, borrowed, on_behalf |
+A split creates separate expense rows (one per part) on the same date and account. The original row keeps the remainder (and the SMS link).
 
-### settlements  *(many-to-many: a payment can clear several dues, and a due can be cleared in parts)*
-| id | due_id fk | payment_txn_id fk | amount int | settled_at |
+## Migrations
 
-Outstanding on a due = `dues.amount − SUM(settlements.amount)`. A person's balance is that summed over their dues, as a SQL view `person_balances`.
-
-### loans
-| col | type | notes |
-|---|---|---|
-| id | int pk | |
-| direction | enum | taken, given |
-| counterparty_person_id | fk? | |
-| institution | text? | "HDFC Bank" |
-| principal | int | |
-| annual_rate_bp | int | basis points (10.5% = 1050) |
-| interest_type | enum | none, simple, reducing |
-| start_date | int | |
-| tenure_months | int? | |
-| emi_amount | int? | computed or entered |
-| sms_match_hint | text? | e.g. loan a/c last4 or "NACH" |
-
-### loan_installments
-| id | loan_id | seq | due_date | principal_part | interest_part | paid_txn_id? |
-
-### rules
-| col | type | notes |
-|---|---|---|
-| id | int pk | |
-| match_field | enum | vpa, merchant, sender, note_contains, for_person |
-| match_value | text | |
-| set_category_id | fk? | |
-| set_person_id | fk? | |
-| set_for_person_id | fk? | |
-| set_recover_from_person_id | fk? | **Dad rule**: match `for_person = Sibling` → recover from Dad |
-| auto_confirm | bool | |
-| hit_count, last_hit_at | int | |
-
-### sms_messages
-| id | android_sms_id | sender | body | received_at | hash unique | parse_status (parsed/ignored/failed) | parser_id | parsed_json |
-
-### budgets
-| id | category_id? (null = overall) | period (monthly) | amount | start_month |
-
-### recurring
-| id | template_txn_json | rrule text | next_at | active |
-
-### tags / transaction_tags
-Standard many-to-many.
-
-## Key views
-
-- `person_balances(person_id, they_owe_me, i_owe_them, net)`
-- `account_balances(account_id, balance)`
-- `monthly_spend(month, category_id, for_person_id, total)`
+`AppDb.version` increases with each schema change; `onUpgrade` in `db.dart` applies the steps in order.

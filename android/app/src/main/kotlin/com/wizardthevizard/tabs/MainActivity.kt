@@ -3,6 +3,7 @@ package com.wizardthevizard.tabs
 import android.Manifest
 import android.app.Activity
 import android.app.KeyguardManager
+import android.content.ContentValues
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -33,6 +36,7 @@ class MainActivity : FlutterActivity() {
         private const val REQ_AUTH = 201
         private const val REQ_EXPORT = 202
         private const val REQ_IMPORT = 203
+        private const val REQ_CONTACT = 204
         private val MAGIC = "TABS1".toByteArray(Charsets.UTF_8)
 
         fun notifySmsArrived() {
@@ -45,9 +49,11 @@ class MainActivity : FlutterActivity() {
     private var pendingExport: ByteArray? = null
     private var pendingPassword: String? = null
     private var launchedForReview = false
+    private var launchedForAdd = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         launchedForReview = intent?.getBooleanExtra("openReview", false) == true
+        launchedForAdd = intent?.getBooleanExtra("openAdd", false) == true
         super.onCreate(savedInstanceState)
     }
 
@@ -55,6 +61,9 @@ class MainActivity : FlutterActivity() {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra("openReview", false)) {
             channel?.invokeMethod("openReview", null)
+        }
+        if (intent.getBooleanExtra("openAdd", false)) {
+            channel?.invokeMethod("openAdd", null)
         }
     }
 
@@ -117,6 +126,70 @@ class MainActivity : FlutterActivity() {
                     val on = call.argument<Boolean>("on") ?: true
                     getSharedPreferences("tabs", Context.MODE_PRIVATE).edit().putBoolean("notify", on).apply()
                     result.success(true)
+                }
+                "launchedForAdd" -> {
+                    val v = launchedForAdd
+                    launchedForAdd = false
+                    result.success(v)
+                }
+                "updateWidget" -> {
+                    getSharedPreferences("tabs", Context.MODE_PRIVATE).edit()
+                        .putString("w_amount", call.argument<String>("amount") ?: "")
+                        .putString("w_label", call.argument<String>("label") ?: "")
+                        .apply()
+                    TabsWidget.updateAll(this)
+                    result.success(true)
+                }
+                "saveFile" -> {
+                    pendingExport = (call.argument<String>("content") ?: "").toByteArray(Charsets.UTF_8)
+                    pendingResult = result
+                    val i = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = call.argument<String>("mime") ?: "text/plain"
+                        putExtra(Intent.EXTRA_TITLE, call.argument<String>("name") ?: "tabs.txt")
+                    }
+                    startActivityForResult(i, REQ_EXPORT)
+                }
+                "shareImage" -> {
+                    val bytes = call.argument<ByteArray>("bytes")
+                    val name = call.argument<String>("name") ?: "tabs-statement.png"
+                    if (bytes == null || Build.VERSION.SDK_INT < 29) {
+                        result.success(false)
+                    } else {
+                        try {
+                            val values = ContentValues().apply {
+                                put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                                put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Tabs")
+                            }
+                            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            if (uri == null) {
+                                result.success(false)
+                            } else {
+                                contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                                val share = Intent(Intent.ACTION_SEND).apply {
+                                    type = "image/png"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    putExtra(Intent.EXTRA_TEXT, call.argument<String>("text") ?: "")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }
+                                startActivity(Intent.createChooser(share, null))
+                                result.success(true)
+                            }
+                        } catch (e: Exception) {
+                            result.success(false)
+                        }
+                    }
+                }
+                "pickContact" -> {
+                    pendingResult = result
+                    try {
+                        startActivityForResult(
+                            Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI), REQ_CONTACT
+                        )
+                    } catch (e: ActivityNotFoundException) {
+                        finishPending(null)
+                    }
                 }
                 "setReminders" -> {
                     Reminders.save(this, call.argument<String>("json") ?: "[]")
@@ -258,6 +331,34 @@ class MainActivity : FlutterActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
             REQ_AUTH -> finishPending(resultCode == Activity.RESULT_OK)
+            REQ_CONTACT -> {
+                val uri = data?.data
+                if (resultCode != Activity.RESULT_OK || uri == null) {
+                    finishPending(null)
+                    return
+                }
+                var out: HashMap<String, String>? = null
+                try {
+                    contentResolver.query(
+                        uri,
+                        arrayOf(
+                            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                            ContactsContract.CommonDataKinds.Phone.NUMBER
+                        ),
+                        null, null, null
+                    )?.use { c ->
+                        if (c.moveToFirst()) {
+                            out = hashMapOf(
+                                "name" to (c.getString(0) ?: ""),
+                                "phone" to (c.getString(1) ?: "")
+                            )
+                        }
+                    }
+                } catch (e: Exception) {
+                    out = null
+                }
+                finishPending(out)
+            }
             REQ_EXPORT -> {
                 val bytes = pendingExport
                 pendingExport = null

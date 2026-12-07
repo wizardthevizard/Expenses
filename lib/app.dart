@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'data/native.dart';
+import 'data/recurring_runner.dart';
 import 'data/reminders.dart';
 import 'data/repo.dart';
 import 'screens/add_txn.dart';
@@ -41,6 +42,7 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
       Future.delayed(const Duration(seconds: 2), () => SmsIngest.scan());
     }));
     _subs.add(Native.openReview.stream.listen((_) => _openReview()));
+    _subs.add(Native.openAdd.stream.listen((_) => _openAdd()));
     Repo.i.changes.addListener(ReminderSync.schedule);
     _start();
   }
@@ -55,9 +57,12 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
     });
     if (onboarded) {
       unawaited(SmsIngest.scan());
+      unawaited(RecurringRunner.run());
       unawaited(ReminderSync.sync());
       if (await Native.launchedForReview()) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _openReview());
+      } else if (await Native.launchedForAdd()) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _openAdd());
       }
     }
   }
@@ -66,6 +71,12 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
     final nav = navigatorKey.currentState;
     if (nav == null) return;
     nav.push(MaterialPageRoute(builder: (_) => const ReviewScreen()));
+  }
+
+  void _openAdd() {
+    final nav = navigatorKey.currentState;
+    if (nav == null || _onboarded != true) return;
+    nav.push(MaterialPageRoute(builder: (_) => const AddTxnScreen()));
   }
 
   @override
@@ -83,7 +94,10 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
     if (_lockEnabled && away > const Duration(seconds: 30) && !_locked) {
       setState(() => _locked = true);
     }
-    if (_onboarded == true) unawaited(SmsIngest.scan());
+    if (_onboarded == true) {
+      unawaited(SmsIngest.scan());
+      unawaited(RecurringRunner.run());
+    }
   }
 
   @override

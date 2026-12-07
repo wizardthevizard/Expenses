@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../data/models.dart';
+import '../data/native.dart';
 import '../data/repo.dart';
 import '../ui/pickers.dart';
 import '../ui/tokens.dart';
@@ -120,7 +121,22 @@ class _PersonEditScreenState extends State<PersonEditScreen> {
                     ]),
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      final c = await Native.pickContact();
+                      if (c == null) return;
+                      setState(() {
+                        if (c['name']!.isNotEmpty) _name.text = c['name']!;
+                        if (c['phone']!.isNotEmpty) _phone.text = c['phone']!.replaceAll(RegExp(r'[^0-9+]'), '');
+                      });
+                    },
+                    icon: const Icon(Icons.contacts_outlined, color: C.text, size: 18),
+                    label: const Text('Pick from contacts', style: TextStyle(color: C.text, fontFamily: T.family)),
+                  ),
+                ),
+                const SizedBox(height: 8),
                 TextField(
                   controller: _name,
                   style: T.body,

@@ -170,6 +170,21 @@ class LoanDetailScreen extends StatelessWidget {
                           ),
                       ]),
                     ),
+                    if (!l.closed && l.direction == 'taken' && s.next != null) ...[
+                      const SizedBox(height: 8),
+                      PillButton(
+                        label: 'Prepay (pay extra principal)',
+                        primary: false,
+                        height: 46,
+                        icon: Icons.fast_forward_outlined,
+                        onTap: () => _prepay(context, l),
+                      ),
+                    ],
+                    if (s.prepaid > 0)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
+                        child: Text('Prepaid ${inr(s.prepaid)} so far. Same EMI, so the loan ends sooner.', style: T.small),
+                      ),
                     if (l.smsHint != null && l.smsHint!.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(4, 10, 4, 0),
@@ -205,6 +220,45 @@ class LoanDetailScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _prepay(BuildContext context, Loan l) async {
+    final c = TextEditingController();
+    final v = await showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: C.panel,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.card), side: const BorderSide(color: C.border)),
+        title: const Text('Prepay', style: T.title),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          style: T.body,
+          decoration: fieldDecoration('Extra amount paid', prefix: '₹ '),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel', style: TextStyle(color: C.textSecondary))),
+          TextButton(
+            onPressed: () => Navigator.pop(d, c.text),
+            child: const Text('Save', style: TextStyle(color: C.text, fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+    final amount = parsePaise(v ?? '');
+    if (amount == null || amount <= 0) return;
+    final accounts = await Repo.i.accounts();
+    await Repo.i.addTxn(Txn(
+      kind: TxnKind.emi,
+      amount: amount,
+      at: DateTime.now(),
+      accountId: accounts.isEmpty ? null : accounts.first.id,
+      loanId: l.id,
+      note: 'Prepayment · ${l.name}',
+      ref: 'prepay',
+    ));
   }
 
   Widget _kv(String k, String v) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

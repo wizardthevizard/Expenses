@@ -6,7 +6,7 @@ class AppDb {
   AppDb._();
   static final AppDb instance = AppDb._();
 
-  static const version = 1;
+  static const version = 2;
   Database? _db;
 
   Database get db {
@@ -27,8 +27,18 @@ class AppDb {
         for (final s in schema) {
           batch.execute(s);
         }
+        for (final st in v2) {
+          batch.execute(st);
+        }
         _seed(batch);
         await batch.commit(noResult: true);
+      },
+      onUpgrade: (db, oldV, newV) async {
+        if (oldV < 2) {
+          for (final st in v2) {
+            await db.execute(st);
+          }
+        }
       },
     );
   }
@@ -133,6 +143,25 @@ class AppDb {
       auto_confirm INTEGER NOT NULL DEFAULT 0,
       hits INTEGER NOT NULL DEFAULT 0,
       UNIQUE(match_field, match_value))''',
+  ];
+
+  /// Version 2: receipts, tags, repeating payments.
+  static const v2 = <String>[
+    'ALTER TABLE txns ADD COLUMN receipt_path TEXT',
+    'ALTER TABLE txns ADD COLUMN tags TEXT',
+    '''CREATE TABLE recurring(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'expense',
+      amount INTEGER NOT NULL,
+      category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL,
+      account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+      for_person_id INTEGER REFERENCES people(id) ON DELETE SET NULL,
+      recover_from_id INTEGER REFERENCES people(id) ON DELETE SET NULL,
+      every TEXT NOT NULL DEFAULT 'monthly',
+      next_at INTEGER NOT NULL,
+      auto_add INTEGER NOT NULL DEFAULT 0,
+      active INTEGER NOT NULL DEFAULT 1)''',
   ];
 
   static const expenseCategories = [

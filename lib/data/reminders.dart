@@ -26,6 +26,11 @@ class ReminderSync {
 
   static Future<void> sync() async {
     final r = Repo.i;
+    // Home-screen widget: this month's spend.
+    final now = DateTime.now();
+    final spent = await r.spendBetween(monthStart(now), nextMonthStart(now));
+    await Native.updateWidget(inr(spent), 'Spent in ${monthsLong[now.month - 1]}');
+
     final items = <Map<String, Object>>[];
     if (!await r.getBool(remindersKey, fallback: true)) {
       await Native.setReminders('[]');
