@@ -76,10 +76,12 @@ const ignored = <List<String>>[
   ['AX-AXISBK', 'Get a pre-approved personal loan of Rs 5,00,000 at 10.5%. Apply now'],
 ];
 
+String short(String s) => (s.length > 30 ? s.substring(0, 30) : s).replaceAll('\n', ' ');
+
 void main() {
   group('parses bank SMS', () {
     for (final c in cases) {
-      test('${c.sender}: ${c.body.substring(0, 30).replaceAll('\n', ' ')}', () {
+      test('${c.sender}: ${short(c.body)}', () {
         final p = SmsParser.parse(c.sender, c.body);
         expect(p, isNotNull, reason: 'should parse');
         if (c.amount != null) expect(p!.amount, c.amount);
@@ -94,7 +96,7 @@ void main() {
 
   group('ignores non-transactions', () {
     for (final c in ignored) {
-      test(c[1].substring(0, 30), () => expect(SmsParser.parse(c[0], c[1]), isNull));
+      test(short(c[1]), () => expect(SmsParser.parse(c[0], c[1]), isNull));
     }
   });
 
