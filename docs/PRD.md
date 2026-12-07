@@ -1,4 +1,4 @@
-# Product Requirements — Hisaab
+# Product Requirements — Tabs
 
 ## 1. Who it's for
 

@@ -6,14 +6,14 @@
 ┌──────────────────────── Flutter UI (screens, widgets) ────────────────────────┐
 │  Home · Transactions · People · Dues · Loans · Insights · Review inbox · Settings │
 └───────────────▲───────────────────────────────────────────────────────────────┘
-                │ Riverpod providers (state, streams)
+                │ Repo.changes notifier → Live<T> widgets reload
 ┌───────────────┴──────────── Domain layer (pure Dart) ─────────────────────────┐
 │ Use-cases: AddTransaction, SettleDues, ApplyRules, ComputeBalances, EmiSchedule │
 │ Models: Money (paise int), Txn, Person, Loan, Rule…                             │
 └───────────────▲───────────────────────────────▲──────────────────────────────┘
                 │                               │
 ┌───────────────┴───────── Data layer ──────────┴────────────────────────────────┐
-│ Drift DB (SQLite/SQLCipher)  │  SMS ingest (Dart parser)  │  Backup (file/Drive) │
+│ sqflite DB (SQLite)          │  SMS ingest (Dart parser)  │  Backup (file/Drive) │
 └──────────────────────────────┴──────────▲─────────────────┴────────────────────┘
                                           │ MethodChannel / EventChannel
                             ┌─────────────┴──────────────┐

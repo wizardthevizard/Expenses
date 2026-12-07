@@ -7,27 +7,27 @@
 | Layer | Choice | Why |
 |---|---|---|
 | Framework | **Flutter** (stable) + Dart | One codebase; fast UI; Cashew is Flutter so we can borrow ideas. Android-first. |
-| State management | **Riverpod** | Testable, no BuildContext gymnastics |
-| Navigation | **go_router** | Declarative routes, deep links (for widget/notification actions) |
-| Local database | **Drift** (SQLite) | Type-safe SQL, migrations, reactive streams, works offline. Free. |
-| DB encryption | **SQLCipher** via `sqlcipher_flutter_libs` (P1) | Encrypts the DB at rest |
+| State management | Plain Dart: a repository with a change notifier, widgets reload on change | No code generation, nothing to break in CI |
+| Navigation | Flutter Navigator + bottom bar | Simple, no extra package |
+| Local database | **sqflite** (SQLite), hand-written SQL in `lib/data` | Works offline, no code generation step |
+| DB encryption | Later (SQLCipher). Backups are already AES-256-GCM encrypted | |
 | SMS | Native **Kotlin** platform channel: `READ_SMS` + `RECEIVE_SMS` BroadcastReceiver | Full control; the community plugins (`telephony`, forks) are poorly maintained |
-| Background work | **WorkManager** (`workmanager` pkg) | Backfill, scheduled backups, reminders |
-| Notifications | `flutter_local_notifications` | Categorise prompts, due-date reminders |
-| Charts | `fl_chart` | Free, flexible |
+| Background work | Manifest `SmsReceiver` (Kotlin) + inbox scan on app resume | No background service needed |
+| Notifications | Native Kotlin `Notification` from the SMS receiver | No plugin |
+| Charts | Hand-drawn bars in widgets | Matches the Mono design exactly |
 | Images | `image_picker` + `image_cropper`, stored in the app's files dir | Person photos, receipts |
-| Biometrics | `local_auth` | App lock |
-| Secure storage | `flutter_secure_storage` | DB key, PIN hash |
-| Sharing | `share_plus`, `url_launcher` | WhatsApp statement, `upi://pay` links |
-| Export | `csv`, `pdf`/`printing` | Statements, CSV |
-| Fonts | Google Fonts, bundled (open license) | Offline, free |
+| App lock | Android device-credential screen (PIN/pattern/fingerprint) via Kotlin | No plugin |
+| Backup crypto | PBKDF2-SHA256 (120k) + AES-256-GCM in Kotlin (`javax.crypto`) | Built into Android |
+| Sharing | Android share sheet and `wa.me` / `upi://` intents via Kotlin | No plugin |
+| Export | Statement as text (WhatsApp/share); CSV later | |
+| Fonts | Barlow (OFL), fetched by `tool/fetch_fonts.sh` and bundled | Offline, free |
 
 ## 2. Database — why local SQLite, not a cloud DB
 
 - Financial SMS are private: keeping them on-device is the safest default.
 - No sign-in, no server to maintain, works with no internet.
 - Each family member's phone holds their own DB.
-- Drift gives us SQL joins for "who owes what" queries, which a document store makes painful.
+- SQL gives us joins for "who owes what" queries, which a document store makes painful.
 
 ## 3. Backup (free)
 

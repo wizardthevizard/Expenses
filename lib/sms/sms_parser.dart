@@ -1,0 +1,230 @@
+/// Turns Indian bank / UPI SMS into structured transactions. Pure Dart so it
+/// can be unit tested. See docs/SMS_PARSING.md.
+library;
+
+class ParsedSms {
+  final int amount; // paise
+  final bool isDebit;
+  final String? bank;
+  final String? last4;
+  final String? counterparty;
+  final String? vpa;
+  final String? ref;
+  final bool isCard;
+  final bool confident;
+
+  const ParsedSms({
+    required this.amount,
+    required this.isDebit,
+    this.bank,
+    this.last4,
+    this.counterparty,
+    this.vpa,
+    this.ref,
+    this.isCard = false,
+    this.confident = true,
+  });
+
+  @override
+  String toString() =>
+      'ParsedSms(${isDebit ? 'DEBIT' : 'CREDIT'} $amount, bank=$bank, last4=$last4, cp=$counterparty, vpa=$vpa, ref=$ref)';
+}
+
+class SmsParser {
+  /// Sender header codes (after stripping the "XY-" prefix) -> bank name.
+  static const bankSenders = <String, String>{
+    'HDFCBK': 'HDFC', 'HDFCBN': 'HDFC', 'HDFCCC': 'HDFC',
+    'SBIUPI': 'SBI', 'SBIINB': 'SBI', 'SBMSMS': 'SBI', 'CBSSBI': 'SBI', 'ATMSBI': 'SBI', 'SBICRD': 'SBI', 'SBIPSG': 'SBI', 'SBYONO': 'SBI',
+    'ICICIB': 'ICICI', 'ICICIT': 'ICICI', 'ICICIO': 'ICICI',
+    'AXISBK': 'Axis', 'AXISBN': 'Axis', 'AXISCC': 'Axis',
+    'IDBIBK': 'IDBI', 'IDBIBA': 'IDBI',
+    'UNIONB': 'Union', 'UBOIBK': 'Union', 'UBOI': 'Union', 'UNIONK': 'Union',
+    'KOTAKB': 'Kotak', 'PNBSMS': 'PNB', 'BOIIND': 'BOI', 'CANBNK': 'Canara', 'YESBNK': 'Yes', 'INDUSB': 'IndusInd',
+    'PAYTMB': 'Paytm', 'AIRBNK': 'Airtel',
+  };
+
+  static const _bodyBanks = <String, String>{
+    'hdfc': 'HDFC',
+    'sbi': 'SBI',
+    'state bank': 'SBI',
+    'icici': 'ICICI',
+    'axis': 'Axis',
+    'idbi': 'IDBI',
+    'union bank': 'Union',
+    'kotak': 'Kotak',
+  };
+
+  static final _ignore = RegExp(
+      r'\b(otp|one[\s-]?time password|verification code|is your code|cvv)\b|'
+      r'pre-?approved|loan offer|\boffer\b|cashback upto|kyc|'
+      r'will be (debited|deducted|charged)|is due|due on|due date|minimum (amount )?due|'
+      r'has requested|requested money|collect request|request(ed)? (rs|inr)|'
+      r'failed|declined|unsuccessful|reversed? (will|shall)',
+      caseSensitive: false);
+
+  static final _debitWords = RegExp(
+      r'\b(debited|debit|sent|paid|spent|withdrawn|withdrawal|purchase|purchased|transferred to|trf to|dr\b|txn of|used at|deducted)',
+      caseSensitive: false);
+  static final _creditWords =
+      RegExp(r'\b(credited|credit alert|received|deposited|refund(ed)?|cr\b|added to)', caseSensitive: false);
+
+  static final _amountAnchored = RegExp(
+      r'(?:debited|credited|debit|credit)\s*(?:by|with|for|of)?\s*(?:rs\.?|inr|₹)?\s*[:.]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+      caseSensitive: false);
+  static final _amountCurrency =
+      RegExp(r'(?:rs\.?|inr|₹)\s*[:.]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)', caseSensitive: false);
+  static final _balanceBefore = RegExp(r'(bal(ance)?|limit|avl|available|outstanding)[^0-9]{0,14}$', caseSensitive: false);
+
+  static final _last4Masked = RegExp(r'(?:[xX*]+|\bNN)\s?([0-9]{3,4})\b');
+  static final _last4Plain = RegExp(r'(?:card|a/c|acct|account|ac)\s*(?:no\.?|number)?\s*(?:ending\s*(?:with)?\s*)?([0-9]{4})\b',
+      caseSensitive: false);
+
+  static final _vpa = RegExp(r'([a-zA-Z0-9][a-zA-Z0-9.\-_]{1,})@([a-zA-Z][a-zA-Z0-9]{1,})(?![a-zA-Z0-9.]*\.[a-z]{2,})');
+  static final _upiPath = RegExp(r'UPI/(?:[A-Z0-9]+/)?(\d{6,})/([^\n/]+?)(?=\s+(?:on|ref|avl)\b|[,;\n]|\.\s|\.$|$)', caseSensitive: false);
+  static final _ref = RegExp(
+      r'(?:ref(?:erence)?\.?\s*(?:no\.?|number|id)?|upi\s*(?:ref\.?)?\s*(?:no\.?)?|rrn|utr|txn\s*(?:id|no\.?))\s*[:.\-]?\s*(\d{6,})',
+      caseSensitive: false);
+
+  static final _cpPatterns = <RegExp>[
+    RegExp(r';\s*([A-Za-z0-9 .&@_\-]{2,40}?)\s+credited', caseSensitive: false),
+    RegExp(r'\b(?:trf to|transfer(?:red)? to|paid to|sent to|to vpa|to)\s+([A-Za-z0-9@._\-& ]{2,40}?)(?=\s+(?:on|ref|refno|upi|avl|via|using|from)\b|[.,;\n(]|$)',
+        caseSensitive: false),
+    RegExp(r'\b[Aa]t\s+([A-Z][A-Za-z0-9&._\-* ]{2,30}?)(?=\s+(?:on|On|by|via|avl|Avl|ref|txn)\b|[.,;\n]|$)'),
+    RegExp(r'\b[Oo]n\s+([A-Z][A-Za-z0-9&._\-* ]{2,30}?)(?=\s+(?:on|On|by|via|avl|Avl|ref|txn)\b|[.,;\n]|$)'),
+    RegExp(r'\b(?:from|by)\s+(?:vpa\s+)?([A-Za-z0-9@._\-& ]{2,40}?)(?=\s+(?:on|ref|upi|avl|via|\(upi)\b|[.,;\n(]|$)',
+        caseSensitive: false),
+  ];
+
+  /// Normalised sender header: "VM-HDFCBK-S" -> "HDFCBK".
+  static String header(String sender) {
+    var s = sender.toUpperCase().trim();
+    final parts = s.split('-').where((p) => p.isNotEmpty).toList();
+    if (parts.length >= 2 && parts.first.length == 2) parts.removeAt(0);
+    if (parts.length >= 2 && parts.last.length == 1) parts.removeLast();
+    s = parts.join('-');
+    return s;
+  }
+
+  /// True when the sender looks like a business header rather than a phone number.
+  static bool isBusinessSender(String sender) {
+    final h = header(sender);
+    if (RegExp(r'^\+?[0-9 ]{7,}$').hasMatch(sender.trim())) return false;
+    return RegExp(r'^[A-Z0-9]{4,9}$').hasMatch(h);
+  }
+
+  static String? bankFor(String sender, String body) {
+    final h = header(sender);
+    for (final e in bankSenders.entries) {
+      if (h == e.key || h.startsWith(e.key)) return e.value;
+    }
+    final lb = body.toLowerCase();
+    for (final e in _bodyBanks.entries) {
+      if (lb.contains(e.key)) return e.value;
+    }
+    return null;
+  }
+
+  /// Parses one SMS. Returns null if it is not a completed money movement.
+  static ParsedSms? parse(String sender, String body) {
+    if (!isBusinessSender(sender)) return null;
+    final text = body.replaceAll('\r', '');
+    if (_ignore.hasMatch(text)) return null;
+
+    final debitAt = _debitWords.firstMatch(text)?.start;
+    final creditAt = _creditWords.firstMatch(text)?.start;
+    if (debitAt == null && creditAt == null) return null;
+    final isDebit = creditAt == null || (debitAt != null && debitAt < creditAt);
+
+    final amount = _amount(text);
+    if (amount == null || amount <= 0) return null;
+
+    final bank = bankFor(sender, text);
+    final isCard = RegExp(r'\bcard\b', caseSensitive: false).hasMatch(text);
+    final last4 = _last4Masked.firstMatch(text)?.group(1) ?? _last4Plain.firstMatch(text)?.group(1);
+
+    String? ref;
+    String? cp;
+    final upi = _upiPath.firstMatch(text);
+    if (upi != null) {
+      ref = upi.group(1);
+      cp = upi.group(2);
+    }
+    ref ??= _ref.firstMatch(text)?.group(1);
+
+    String? vpa;
+    for (final m in _vpa.allMatches(text)) {
+      final full = m.group(0)!;
+      if (full.contains('.') && full.split('@').last.contains('.')) continue; // email
+      vpa = full.toLowerCase();
+      break;
+    }
+
+    cp ??= _counterparty(text, isDebit);
+    cp = _clean(cp);
+    if (cp != null && vpa == null && cp.contains('@')) vpa = cp.toLowerCase();
+    if (vpa != null && (cp == null || vpa.startsWith(cp.toLowerCase()))) cp = vpa;
+
+    final confident = bank != null && (last4 != null || ref != null);
+    return ParsedSms(
+      amount: amount,
+      isDebit: isDebit,
+      bank: bank,
+      last4: last4,
+      counterparty: cp ?? vpa,
+      vpa: vpa,
+      ref: ref,
+      isCard: isCard,
+      confident: confident,
+    );
+  }
+
+  static int? _amount(String text) {
+    final a = _amountAnchored.firstMatch(text);
+    if (a != null) {
+      final v = _toPaise(a.group(1)!);
+      if (v != null && v > 0) return v;
+    }
+    for (final m in _amountCurrency.allMatches(text)) {
+      final before = text.substring(m.start < 30 ? 0 : m.start - 30, m.start);
+      if (_balanceBefore.hasMatch(before)) continue;
+      final v = _toPaise(m.group(1)!);
+      if (v != null && v > 0) return v;
+    }
+    return null;
+  }
+
+  static int? _toPaise(String s) {
+    final cleaned = s.replaceAll(',', '');
+    final trimmed = cleaned.endsWith('.') ? cleaned.substring(0, cleaned.length - 1) : cleaned;
+    final v = double.tryParse(trimmed);
+    return v == null ? null : (v * 100).round();
+  }
+
+  static String? _counterparty(String text, bool isDebit) {
+    // Prefer "to …" for debits and "from …" for credits.
+    final order = isDebit ? [0, 1, 2, 3, 4] : [4, 0, 1, 2, 3];
+    for (final i in order) {
+      for (final m in _cpPatterns[i].allMatches(text)) {
+        final c = _clean(m.group(1));
+        if (c != null) return c;
+      }
+    }
+    return null;
+  }
+
+  static final _junk = RegExp(
+      r'^(your|you|a/c|ac|acct|account|the|bank|upi|imps|neft|rtgs|mobile|mob bk|date|card|ur|u|xx+\d*|\d+|dear.*|on|by|via)$',
+      caseSensitive: false);
+
+  static String? _clean(String? raw) {
+    if (raw == null) return null;
+    var s = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    s = s.replaceAll(RegExp(r'^(vpa|upi)\s+', caseSensitive: false), '');
+    s = s.replaceAll(RegExp(r'^(?:deposit\s+)?(?:by\s+)?(?:transfer|trf)\s+(?:from|to)\s+', caseSensitive: false), '');
+    s = s.replaceAll(RegExp(r'[\s.\-:]+$'), '');
+    if (s.length < 2 || _junk.hasMatch(s)) return null;
+    if (RegExp(r'^[0-9/\-:. ]+$').hasMatch(s)) return null; // a date or number
+    if (RegExp(r'(a/c|\bacct\b|\baccount\b|\bbank\b|\bcard\b)', caseSensitive: false).hasMatch(s)) return null;
+    return s.length > 40 ? s.substring(0, 40) : s;
+  }
+}

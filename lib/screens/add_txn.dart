@@ -1,0 +1,492 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../core/dates.dart';
+import '../core/money.dart';
+import '../data/models.dart';
+import '../data/repo.dart';
+import '../sms/sms_ingest.dart';
+import '../ui/pickers.dart';
+import '../ui/tokens.dart';
+import '../ui/widgets.dart';
+
+/// Add, edit, or review (SMS draft) a transaction.
+class AddTxnScreen extends StatefulWidget {
+  final Txn? existing;
+  final String? initialKind;
+  final int? initialPersonId;
+  final int? initialAmount;
+  final int? initialLoanId;
+  const AddTxnScreen({super.key, this.existing, this.initialKind, this.initialPersonId, this.initialAmount, this.initialLoanId});
+
+  @override
+  State<AddTxnScreen> createState() => _AddTxnScreenState();
+}
+
+class _AddTxnScreenState extends State<AddTxnScreen> {
+  late String _kind;
+  final _amount = TextEditingController();
+  final _note = TextEditingController();
+  DateTime _at = DateTime.now();
+  DateTime? _due;
+  int? _categoryId;
+  int? _accountId;
+  int? _personId;
+  int? _forId;
+  int? _recoverId;
+  int? _loanId;
+  bool _remember = true;
+  bool _autoConfirm = false;
+  bool _saving = false;
+
+  List<Category> _cats = [];
+  Map<int, Person> _people = {};
+  List<Account> _accounts = [];
+  List<Loan> _loans = [];
+  Map<int, PersonBalance> _balances = {};
+  SmsRecord? _sms;
+  bool _ready = false;
+
+  bool get _isEdit => widget.existing != null && !widget.existing!.isDraft;
+  bool get _isDraft => widget.existing?.isDraft ?? false;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _kind = e?.kind ?? widget.initialKind ?? TxnKind.expense;
+    if (e != null) {
+      _amount.text = (e.amount / 100).toStringAsFixed(e.amount % 100 == 0 ? 0 : 2);
+      _note.text = e.note ?? '';
+      _at = e.at;
+      _due = e.dueDate;
+      _categoryId = e.categoryId;
+      _accountId = e.accountId;
+      _personId = e.personId;
+      _forId = e.forPersonId;
+      _recoverId = e.recoverFromId;
+      _loanId = e.loanId;
+    } else {
+      _personId = widget.initialPersonId;
+      _loanId = widget.initialLoanId;
+      if (widget.initialAmount != null) {
+        final a = widget.initialAmount!;
+        _amount.text = (a / 100).toStringAsFixed(a % 100 == 0 ? 0 : 2);
+      }
+    }
+    _load();
+  }
+
+  Future<void> _load() async {
+    final r = Repo.i;
+    final cats = await r.categories();
+    final people = await r.peopleById();
+    final accounts = await r.accounts();
+    final loans = await r.loans();
+    final bal = await r.balances();
+    final sms = await r.sms(widget.existing?.smsId);
+    if (!mounted) return;
+    setState(() {
+      _cats = cats;
+      _people = people;
+      _accounts = accounts;
+      _loans = loans.where((l) => !l.closed || l.id == _loanId).toList();
+      _balances = bal;
+      _sms = sms;
+      _accountId ??= accounts.isNotEmpty ? accounts.first.id : null;
+      _ready = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    _note.dispose();
+    super.dispose();
+  }
+
+  List<String> get _kinds => [
+        TxnKind.expense,
+        TxnKind.income,
+        TxnKind.lend,
+        TxnKind.borrow,
+        TxnKind.repayIn,
+        TxnKind.repayOut,
+        TxnKind.emi,
+      ];
+
+  String _personLabel() => switch (_kind) {
+        TxnKind.lend => 'Lent to',
+        TxnKind.borrow => 'Borrowed from',
+        TxnKind.repayIn => 'Paid back by',
+        TxnKind.repayOut => 'Paid back to',
+        _ => 'Person',
+      };
+
+  Future<void> _pickFor() async {
+    final id = await pickPerson(context, title: 'Bought for');
+    if (id == null) return;
+    final p = await Repo.i.person(id);
+    setState(() {
+      if (p?.isMe == true) {
+        _forId = null;
+        _recoverId = null;
+      } else {
+        _forId = id;
+        _recoverId = p?.recoverFromId ?? _recoverId;
+      }
+    });
+    _people = await Repo.i.peopleById();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _save() async {
+    final amount = evalExpression(_amount.text) ?? parsePaise(_amount.text);
+    if (amount == null || amount <= 0) {
+      toast(context, 'Enter an amount');
+      return;
+    }
+    if (TxnKind.needsPerson(_kind) && _personId == null) {
+      toast(context, 'Choose who this was with');
+      return;
+    }
+    if (_kind == TxnKind.emi && _loanId == null && _loans.isNotEmpty) {
+      toast(context, 'Choose the loan this EMI belongs to');
+      return;
+    }
+    setState(() => _saving = true);
+    final usesCategory = _kind == TxnKind.expense || _kind == TxnKind.income;
+    final base = widget.existing;
+    final t = Txn(
+      id: base?.id,
+      kind: _kind,
+      amount: amount,
+      at: _at,
+      accountId: _accountId,
+      categoryId: usesCategory ? _categoryId : null,
+      counterparty: base?.counterparty,
+      personId: TxnKind.needsPerson(_kind) || usesCategory ? _personId : null,
+      forPersonId: _kind == TxnKind.expense ? _forId : null,
+      recoverFromId: _kind == TxnKind.expense || _kind == TxnKind.emi ? _recoverId : null,
+      note: _note.text.trim().isEmpty ? null : _note.text.trim(),
+      status: 'confirmed',
+      source: base?.source ?? 'manual',
+      smsId: base?.smsId,
+      loanId: _kind == TxnKind.emi || _kind == TxnKind.income ? _loanId : null,
+      ref: base?.ref,
+      dueDate: _kind == TxnKind.lend || _kind == TxnKind.borrow ? _due : null,
+    );
+    if (base?.id == null) {
+      await Repo.i.addTxn(t);
+    } else {
+      await Repo.i.updateTxn(t);
+    }
+    if (_isDraft && _remember) await SmsIngest.remember(t, autoConfirm: _autoConfirm);
+    if (!mounted) return;
+    HapticFeedback.lightImpact();
+    Navigator.of(context).pop(true);
+  }
+
+  Future<void> _delete() async {
+    final e = widget.existing;
+    if (e?.id == null) return;
+    if (_isDraft) {
+      await Repo.i.ignoreDraft(e!);
+      if (mounted) Navigator.of(context).pop(true);
+      return;
+    }
+    final ok = await confirm(context, 'Delete this entry?', 'Any dues it created or settled will be undone.');
+    if (!ok) return;
+    await Repo.i.deleteTxn(e!.id!);
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = _isDraft ? 'Review payment' : (_isEdit ? 'Edit entry' : 'New entry');
+    return Scaffold(
+      backgroundColor: C.ground,
+      body: SafeArea(
+        child: !_ready
+            ? const SizedBox()
+            : Column(children: [
+                ScreenHeader(title, actions: [
+                  if (widget.existing != null)
+                    RoundButton(
+                      icon: _isDraft ? Icons.block : Icons.delete_outline,
+                      tooltip: _isDraft ? 'Ignore this SMS' : 'Delete',
+                      onTap: _delete,
+                    ),
+                ]),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                    children: [
+                      if (_sms != null) ...[
+                        Panel(
+                          radius: R.tile,
+                          color: C.tile,
+                          padding: const EdgeInsets.all(14),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('From ${_sms!.sender} · ${relativeDay(_sms!.receivedAt)}, ${timeOfDay(_sms!.receivedAt)}',
+                                style: T.small),
+                            const SizedBox(height: 6),
+                            Text(_sms!.body, style: T.label.copyWith(color: C.textSecondary, height: 1.35)),
+                          ]),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      SizedBox(
+                        height: 44,
+                        child: ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: _kinds.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 8),
+                          itemBuilder: (_, i) => ChoiceChips<String>(
+                            options: [_kinds[i]],
+                            selected: _kind,
+                            label: TxnKind.label,
+                            onSelected: (k) => setState(() {
+                              _kind = k;
+                              if (k == TxnKind.emi && _loanId == null && _loans.length == 1) _loanId = _loans.first.id;
+                            }),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Panel(
+                        padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+                          Text('₹', style: T.display(30, c: C.muted)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: TextField(
+                              controller: _amount,
+                              autofocus: widget.existing == null && widget.initialAmount == null,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,+\-]'))],
+                              style: T.display(52),
+                              cursorColor: C.white,
+                              decoration: const InputDecoration(
+                                border: InputBorder.none,
+                                hintText: '0',
+                                hintStyle: TextStyle(fontFamily: T.family, fontSize: 52, color: Color(0xFF3A3A3A)),
+                              ),
+                            ),
+                          ),
+                        ]),
+                      ),
+                      ..._repayHint(),
+                      const SizedBox(height: 14),
+                      ..._fields(),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: _note,
+                        style: T.body,
+                        textCapitalization: TextCapitalization.sentences,
+                        decoration: fieldDecoration('Note', hint: 'e.g. Snacks, DMart groceries'),
+                      ),
+                      if (_isDraft) ...[
+                        const SizedBox(height: 14),
+                        ToggleRow(
+                          icon: Icons.auto_fix_high_outlined,
+                          label: 'Remember for next time',
+                          sub: 'Fill this in the same way for similar SMS',
+                          value: _remember,
+                          onChanged: (v) => setState(() => _remember = v),
+                        ),
+                        if (_remember) ...[
+                          const SizedBox(height: 8),
+                          ToggleRow(
+                            icon: Icons.bolt_outlined,
+                            label: 'Save automatically',
+                            sub: 'Skip review for these in future',
+                            value: _autoConfirm,
+                            onChanged: (v) => setState(() => _autoConfirm = v),
+                          ),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: PillButton(
+                      label: _isDraft ? 'Confirm' : 'Save',
+                      icon: Icons.check,
+                      onTap: _saving ? null : _save,
+                    ),
+                  ),
+                ),
+              ]),
+      ),
+    );
+  }
+
+  List<Widget> _repayHint() {
+    if (_personId == null) return const [];
+    final b = _balances[_personId!];
+    if (b == null) return const [];
+    int? open;
+    String? text;
+    if (_kind == TxnKind.repayIn && b.theyOweMe > 0) {
+      open = b.theyOweMe;
+      text = '${_people[_personId!]?.name ?? 'They'} owes you ${inr(open)}';
+    } else if (_kind == TxnKind.repayOut && b.iOweThem > 0) {
+      open = b.iOweThem;
+      text = 'You owe ${_people[_personId!]?.name ?? 'them'} ${inr(open)}';
+    }
+    if (open == null) return const [];
+    final full = open;
+    return [
+      const SizedBox(height: 10),
+      Row(children: [
+        Expanded(child: Text(text!, style: T.label)),
+        TextButton(
+          onPressed: () => setState(() => _amount.text = (full / 100).toStringAsFixed(full % 100 == 0 ? 0 : 2)),
+          child: const Text('Full amount', style: TextStyle(color: C.text, fontWeight: FontWeight.w600)),
+        ),
+      ]),
+    ];
+  }
+
+  List<Widget> _fields() {
+    final out = <Widget>[];
+    void gap() => out.add(const SizedBox(height: 10));
+
+    if (_kind == TxnKind.expense || _kind == TxnKind.income) {
+      final list = _cats.where((c) => c.kind == (_kind == TxnKind.income ? 'income' : 'expense')).toList();
+      out.add(const Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 10), child: Text('Category', style: T.label)));
+      out.add(ChoiceChips<int>(
+        options: list.map((c) => c.id!).toList(),
+        selected: _categoryId,
+        label: (id) => list.firstWhere((c) => c.id == id).name,
+        icon: (id) => iconFor(list.firstWhere((c) => c.id == id).icon),
+        onSelected: (id) => setState(() => _categoryId = _categoryId == id ? null : id),
+      ));
+      out.add(const SizedBox(height: 16));
+    }
+
+    if (TxnKind.needsPerson(_kind)) {
+      final p = _people[_personId];
+      out.add(PickerField(
+        label: _personLabel(),
+        value: p?.name ?? 'Choose person',
+        leading: Avatar(person: p, size: 32, fallback: '?'),
+        onTap: () async {
+          final id = await pickPerson(context, title: _personLabel(), includeHousehold: false);
+          if (id != null) {
+            final people = await Repo.i.peopleById();
+            setState(() {
+              _people = people;
+              _personId = id;
+            });
+          }
+        },
+      ));
+      gap();
+    }
+
+    if (_kind == TxnKind.expense) {
+      final f = _people[_forId];
+      out.add(PickerField(
+        label: 'Bought for',
+        value: f?.name ?? 'Me',
+        leading: Avatar(person: f ?? _me(), size: 32),
+        onTap: _pickFor,
+        onClear: _forId == null ? null : () => setState(() => _forId = null),
+      ));
+      gap();
+    }
+
+    if (_kind == TxnKind.expense || _kind == TxnKind.emi) {
+      final r = _people[_recoverId];
+      out.add(PickerField(
+        label: 'Recover from',
+        value: r?.name ?? 'Nobody',
+        leading: r == null ? const CategoryBadge(Icons.undo, size: 32) : Avatar(person: r, size: 32),
+        onTap: () async {
+          final id = await pickPerson(context, title: 'Who pays this back?', includeHousehold: false);
+          if (id != null) {
+            final people = await Repo.i.peopleById();
+            setState(() {
+              _people = people;
+              _recoverId = id;
+            });
+          }
+        },
+        onClear: _recoverId == null ? null : () => setState(() => _recoverId = null),
+      ));
+      gap();
+    }
+
+    if (_kind == TxnKind.emi) {
+      if (_loans.isEmpty) {
+        out.add(const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          child: Text('Add a loan under Home → Next EMI to track instalments.', style: T.label),
+        ));
+      } else {
+        out.add(const Padding(padding: EdgeInsets.fromLTRB(4, 4, 4, 10), child: Text('Loan', style: T.label)));
+        out.add(ChoiceChips<int>(
+          options: _loans.map((l) => l.id!).toList(),
+          selected: _loanId,
+          label: (id) => _loans.firstWhere((l) => l.id == id).name,
+          onSelected: (id) => setState(() => _loanId = id),
+        ));
+        out.add(const SizedBox(height: 16));
+      }
+    }
+
+    Account? acc;
+    for (final a in _accounts) {
+      if (a.id == _accountId) acc = a;
+    }
+    out.add(Row(children: [
+      Expanded(
+        child: PickerField(
+          label: 'Account',
+          value: acc?.name ?? 'Choose',
+          onTap: () async {
+            final id = await pickAccount(context);
+            if (id != null) setState(() => _accountId = id);
+          },
+        ),
+      ),
+      const SizedBox(width: 10),
+      Expanded(
+        child: PickerField(
+          label: 'Date',
+          value: relativeDay(_at),
+          onTap: () async {
+            final d = await pickDate(context, _at, last: DateTime.now().add(const Duration(days: 1)));
+            if (d != null) setState(() => _at = DateTime(d.year, d.month, d.day, _at.hour, _at.minute));
+          },
+        ),
+      ),
+    ]));
+
+    if (_kind == TxnKind.lend || _kind == TxnKind.borrow) {
+      gap();
+      out.add(PickerField(
+        label: 'Due date (optional)',
+        value: _due == null ? 'No due date' : fullDate(_due!),
+        onTap: () async {
+          final d = await pickDate(context, _due ?? DateTime.now().add(const Duration(days: 14)), first: DateTime.now().subtract(const Duration(days: 365)));
+          if (d != null) setState(() => _due = d);
+        },
+        onClear: _due == null ? null : () => setState(() => _due = null),
+      ));
+    }
+    return out;
+  }
+
+  Person? _me() {
+    for (final p in _people.values) {
+      if (p.isMe) return p;
+    }
+    return null;
+  }
+}

@@ -1,0 +1,163 @@
+import '../data/models.dart';
+import '../data/native.dart';
+import '../data/repo.dart';
+import 'sms_parser.dart';
+
+/// Reads new SMS from the inbox and turns money SMS into draft transactions.
+class SmsIngest {
+  SmsIngest._();
+  static bool _running = false;
+
+  static const lastScanKey = 'sms_last_scan';
+  static const enabledKey = 'sms_enabled';
+
+  /// Scans SMS received since the last scan (or [since]). Returns the number of
+  /// new drafts/entries created.
+  static Future<int> scan({DateTime? since}) async {
+    if (_running) return 0;
+    _running = true;
+    try {
+      final repo = Repo.i;
+      if (!await repo.getBool(enabledKey)) return 0;
+      if (!await Native.hasSmsPermission()) return 0;
+      final last = await repo.getInt(lastScanKey);
+      final from = since ??
+          (last != null
+              ? DateTime.fromMillisecondsSinceEpoch(last).subtract(const Duration(hours: 2))
+              : DateTime.now().subtract(const Duration(days: 30)));
+      final started = DateTime.now();
+      final inbox = await Native.readInbox(from);
+      var created = 0;
+      for (final m in inbox) {
+        if (await repo.smsSeen(m.id)) continue;
+        if (await ingestOne(m)) created++;
+      }
+      await repo.setSetting(lastScanKey, started.millisecondsSinceEpoch.toString());
+      if (created > 0) repo.notifyChanged();
+      return created;
+    } finally {
+      _running = false;
+    }
+  }
+
+  /// Parses and stores one SMS. Returns true if a transaction was created.
+  static Future<bool> ingestOne(RawSms m) async {
+    final repo = Repo.i;
+    final parsed = SmsParser.parse(m.sender, m.body);
+    if (parsed == null) {
+      // Remember only bank-looking messages so we don't keep re-parsing them.
+      if (SmsParser.isBusinessSender(m.sender) && SmsParser.bankFor(m.sender, m.body) != null) {
+        await repo.insertSms(m.id, m.sender, m.body, m.at, 'ignored');
+      }
+      return false;
+    }
+    if (await repo.isDuplicate(ref: parsed.ref, amount: parsed.amount, out: parsed.isDebit, at: m.at)) {
+      await repo.insertSms(m.id, m.sender, m.body, m.at, 'ignored');
+      return false;
+    }
+    final smsId = await repo.insertSms(m.id, m.sender, m.body, m.at, 'parsed');
+    if (smsId == null) return false;
+
+    final draft = await suggest(parsed, m.at, smsId);
+    await repo.addTxn(draft.txn);
+    if (draft.ruleId != null) await repo.bumpRule(draft.ruleId!);
+    return true;
+  }
+
+  /// Builds a draft transaction, filling in what rules, loans and saved UPI
+  /// IDs tell us.
+  static Future<({Txn txn, int? ruleId})> suggest(ParsedSms p, DateTime at, int smsId) async {
+    final repo = Repo.i;
+    final accountId = await repo.accountForSms(p.bank, p.last4);
+    var kind = p.isDebit ? TxnKind.expense : TxnKind.income;
+    int? personId;
+    int? categoryId;
+    int? forPersonId;
+    int? recoverFromId;
+    int? loanId;
+    var status = 'draft';
+    int? ruleId;
+
+    final rule = await repo.ruleFor(vpa: p.vpa, counterparty: p.counterparty);
+    if (rule != null) {
+      ruleId = rule.id;
+      categoryId = rule.categoryId;
+      personId = rule.personId;
+      forPersonId = rule.forPersonId;
+      if (rule.kind != null && TxnKind.isOut(rule.kind!) == p.isDebit) kind = rule.kind!;
+      if (rule.autoConfirm) status = 'confirmed';
+    }
+
+    // A known person's UPI ID: money in from them is probably a repayment.
+    if (personId == null && p.vpa != null) {
+      final person = await repo.personByUpi(p.vpa!);
+      if (person != null) {
+        personId = person.id;
+        final bal = (await repo.balances())[person.id];
+        if (!p.isDebit && bal != null && bal.theyOweMe > 0) kind = TxnKind.repayIn;
+        if (p.isDebit && bal != null && bal.iOweThem > 0) kind = TxnKind.repayOut;
+      }
+    }
+
+    // Loan EMI hint.
+    if (p.isDebit) {
+      for (final l in await repo.loans()) {
+        final hint = l.smsHint?.trim();
+        if (l.closed || hint == null || hint.isEmpty) continue;
+        final cp = (p.counterparty ?? '').toLowerCase();
+        if (cp.contains(hint.toLowerCase()) || (p.ref ?? '').contains(hint)) {
+          loanId = l.id;
+          kind = TxnKind.emi;
+          break;
+        }
+      }
+    }
+
+    // "Bought for X -> recover from Y" rule lives on the person.
+    if (forPersonId != null) {
+      final fp = await repo.person(forPersonId);
+      recoverFromId = fp?.recoverFromId;
+    }
+    if (!TxnKind.needsPerson(kind)) {
+      // Keep personId only for kinds that use it.
+      if (kind != TxnKind.expense && kind != TxnKind.income) personId = null;
+    }
+
+    final txn = Txn(
+      kind: kind,
+      amount: p.amount,
+      at: at,
+      accountId: accountId,
+      categoryId: categoryId,
+      counterparty: p.counterparty,
+      personId: personId,
+      forPersonId: forPersonId,
+      recoverFromId: recoverFromId,
+      status: status,
+      source: 'sms',
+      smsId: smsId,
+      loanId: loanId,
+      ref: p.ref,
+    );
+    return (txn: txn, ruleId: ruleId);
+  }
+
+  /// Saves what the user chose for a draft as a rule for next time.
+  static Future<void> remember(Txn t, {bool autoConfirm = false}) async {
+    final sms = await Repo.i.sms(t.smsId);
+    String? vpa;
+    if (sms != null) vpa = SmsParser.parse(sms.sender, sms.body)?.vpa;
+    final field = vpa != null ? 'vpa' : 'counterparty';
+    final value = (vpa ?? t.counterparty ?? '').toLowerCase();
+    if (value.isEmpty) return;
+    await Repo.i.saveRule(Rule(
+      matchField: field,
+      matchValue: value,
+      categoryId: t.categoryId,
+      personId: TxnKind.needsPerson(t.kind) ? t.personId : null,
+      forPersonId: t.forPersonId,
+      kind: t.kind,
+      autoConfirm: autoConfirm,
+    ));
+  }
+}

@@ -1,0 +1,106 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tabs/sms/sms_parser.dart';
+
+/// Synthetic samples modelled on common Indian bank formats. Replace / extend
+/// with real (masked) SMS from your phone: every new format gets a case here.
+class Case {
+  final String sender;
+  final String body;
+  final int? amount;
+  final bool? debit;
+  final String? last4;
+  final String? cp;
+  final String? ref;
+  final String? bank;
+  const Case(this.sender, this.body, {this.amount, this.debit, this.last4, this.cp, this.ref, this.bank});
+}
+
+const cases = <Case>[
+  // HDFC
+  Case('VM-HDFCBK-S',
+      'Sent Rs.250.00\nFrom HDFC Bank A/C *1234\nTo RAHUL K\nOn 05/12/26\nRef 412345678901\nNot You?\nCall 18002586161/SMS BLOCK UPI to 7308080808',
+      amount: 25000, debit: true, last4: '1234', cp: 'RAHUL K', ref: '412345678901', bank: 'HDFC'),
+  Case('AD-HDFCBK',
+      'Received Rs.500.00 in your HDFC Bank A/c xx1234 from VPA rahul.k@okaxis on 05-12-26. UPI Ref No 412345678902.',
+      amount: 50000, debit: false, last4: '1234', cp: 'rahul.k@okaxis', ref: '412345678902', bank: 'HDFC'),
+  Case('JD-HDFCBK-T', 'Spent Rs.1,250 On HDFC Bank Card 5678 At AMAZON On 2026-12-05:14:22:10.Not You? To Block+Reissue Call 18002586161',
+      amount: 125000, debit: true, last4: '5678', cp: 'AMAZON', bank: 'HDFC'),
+  // SBI
+  Case('VM-SBIUPI',
+      'Dear UPI user A/C X1234 debited by 250.0 on date 05Dec26 trf to SWIGGY Refno 412345678903. If not u? call 1800111109. -SBI',
+      amount: 25000, debit: true, last4: '1234', cp: 'SWIGGY', ref: '412345678903', bank: 'SBI'),
+  Case('BZ-SBIINB',
+      'Dear SBI UPI User, ur A/c X1234 credited by Rs500 on 05Dec26 by (Ref no 412345678904)',
+      amount: 50000, debit: false, last4: '1234', ref: '412345678904', bank: 'SBI'),
+  Case('AX-CBSSBI',
+      'Your A/C XXXXX1234 Credited INR 2,000.00 on 05/12/26 -Deposit by transfer from RAMESH K. Avl Bal INR 12,345.67-SBI',
+      amount: 200000, debit: false, last4: '1234', cp: 'RAMESH K', bank: 'SBI'),
+  // ICICI
+  Case('VK-ICICIB',
+      'ICICI Bank Acct XX234 debited for Rs 180.00 on 05-Dec-26; ARJUN credited. UPI:412345678905. Call 18002662 for dispute. SMS BLOCK 234 to 9215676766.',
+      amount: 18000, debit: true, last4: '234', cp: 'ARJUN', ref: '412345678905', bank: 'ICICI'),
+  Case('VK-ICICIT',
+      'INR 1,140.00 spent using ICICI Bank Card XX9012 on 05-Dec-26 on DMART. Avl Limit: INR 50,000.00. If not you, call 1800 2662/SMS BLOCK 9012 to 9215676766',
+      amount: 114000, debit: true, last4: '9012', cp: 'DMART', bank: 'ICICI'),
+  // Axis
+  Case('AX-AXISBK',
+      'Debit INR 300.00\nAxis Bank A/c XX1234\n05-12-26 14:22:10\nUPI/P2M/412345678906/HPCL PETROL PUMP\nNot you? SMS BLOCKUPI Cust ID to 919951860002\nAxis Bank',
+      amount: 30000, debit: true, last4: '1234', cp: 'HPCL PETROL PUMP', ref: '412345678906', bank: 'Axis'),
+  Case('AX-AXISBK',
+      'INR 500.00 credited\nA/c no. XX1234\n05-12-26, 14:22:10 IST\nUPI/P2A/412345678907/RAHUL K\n- Axis Bank',
+      amount: 50000, debit: false, last4: '1234', cp: 'RAHUL K', ref: '412345678907', bank: 'Axis'),
+  // IDBI
+  Case('VM-IDBIBK',
+      'Your IDBI Bank A/C NN1234 is debited for INR 120.00 towards UPI/412345678908/chaiwala@ybl on 05-12-2026. Avl Bal INR 4,321.00',
+      amount: 12000, debit: true, last4: '1234', ref: '412345678908', bank: 'IDBI'),
+  Case('AD-IDBIBK',
+      'Your IDBI Bank A/C NN1234 is credited for INR 500.00 by UPI/412345678913/rahul.k@okaxis on 05-12-2026. Avl Bal INR 1,234.00',
+      amount: 50000, debit: false, last4: '1234', cp: 'rahul.k@okaxis', ref: '412345678913', bank: 'IDBI'),
+  Case('VM-HDFCBK',
+      'Rs.60.00 debited from a/c **1234 on 05-12-26 to VPA chaiwala@ybl(UPI Ref No 412345678912). Not you? Call on 18002586161 to report',
+      amount: 6000, debit: true, last4: '1234', cp: 'chaiwala@ybl', ref: '412345678912', bank: 'HDFC'),
+  // Union Bank
+  Case('AD-UNIONB',
+      'A/c *1234 Debited for Rs:250.00 on 05-12-2026 14:22:10 by Mob Bk ref no 412345678909 Avl Bal Rs:1234.00.If not you, Fwd this SMS to 9223008486 to block UPI.-Union Bank of India',
+      amount: 25000, debit: true, last4: '1234', ref: '412345678909', bank: 'Union'),
+  Case('AD-UNIONB',
+      'A/c *1234 Credited for Rs:500.00 on 05-12-2026 14:22:10 by Mob Bk ref no 412345678910 Avl Bal Rs:1734.00.-Union Bank of India',
+      amount: 50000, debit: false, last4: '1234', ref: '412345678910', bank: 'Union'),
+];
+
+const ignored = <List<String>>[
+  ['VM-HDFCBK', '123456 is your OTP for txn of Rs.250 at AMAZON. Valid for 5 mins. Do not share.'],
+  ['AD-ICICIB', 'Your loan EMI of Rs 2,500 is due on 10-Dec-26. Please maintain balance.'],
+  ['VM-SBIUPI', 'RAHUL K has requested money from you on PhonePe. On approving, INR 500 will be debited.'],
+  ['+919876543210', 'Sent Rs.250.00 to you, check'],
+  ['AX-AXISBK', 'Get a pre-approved personal loan of Rs 5,00,000 at 10.5%. Apply now'],
+];
+
+void main() {
+  group('parses bank SMS', () {
+    for (final c in cases) {
+      test('${c.sender}: ${c.body.substring(0, 30).replaceAll('\n', ' ')}', () {
+        final p = SmsParser.parse(c.sender, c.body);
+        expect(p, isNotNull, reason: 'should parse');
+        if (c.amount != null) expect(p!.amount, c.amount);
+        if (c.debit != null) expect(p!.isDebit, c.debit);
+        if (c.last4 != null) expect(p!.last4, c.last4);
+        if (c.cp != null) expect(p!.counterparty, c.cp);
+        if (c.ref != null) expect(p!.ref, c.ref);
+        if (c.bank != null) expect(p!.bank, c.bank);
+      });
+    }
+  });
+
+  group('ignores non-transactions', () {
+    for (final c in ignored) {
+      test(c[1].substring(0, 30), () => expect(SmsParser.parse(c[0], c[1]), isNull));
+    }
+  });
+
+  test('sender header normalisation', () {
+    expect(SmsParser.header('VM-HDFCBK-S'), 'HDFCBK');
+    expect(SmsParser.header('JD-SBIUPI'), 'SBIUPI');
+    expect(SmsParser.isBusinessSender('+919876543210'), isFalse);
+  });
+}

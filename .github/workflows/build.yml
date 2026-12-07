@@ -1,0 +1,89 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Generate Android scaffolding (keeps our own files)
+        run: flutter create --platforms=android --org com.wizardthevizard --project-name tabs .
+
+      - name: Patch Gradle (minSdk, signing)
+        run: python3 tool/patch_android.py
+
+      - name: Fetch fonts
+        run: bash tool/fetch_fonts.sh
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Unit tests
+        run: flutter test
+
+      - name: Set up signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > android/app/release.jks
+            printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=tabs\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
+            echo "Release signing key configured"
+          else
+            echo "::warning::No KEYSTORE_BASE64 secret: building with a temporary debug key. Updates will need an uninstall."
+          fi
+
+      - name: Build APK
+        run: flutter build apk --release --build-name=0.1.${{ github.run_number }} --build-number=${{ github.run_number }}
+
+      - name: Rename APK
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk dist/Tabs-0.1.${{ github.run_number }}.apk
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tabs-0.1.${{ github.run_number }}
+          path: dist/*.apk
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v0.1.${{ github.run_number }}
+          name: Tabs 0.1.${{ github.run_number }}
+          body: |
+            Install: download the APK below on your Android phone and open it (allow "Install unknown apps").
+            Auto-updates: add this repo in Obtainium.
+            Commit: ${{ github.sha }}
+          files: dist/*.apk

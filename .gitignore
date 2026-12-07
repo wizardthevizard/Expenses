@@ -22,7 +22,7 @@ android/app/release/
 
 # Secrets & private data
 .env
-*.hisaab
+*.tabsbackup
 test/sms_fixtures/private/
 
 # OS

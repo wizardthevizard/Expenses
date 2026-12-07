@@ -1,4 +1,4 @@
-# Data Model (Drift / SQLite)
+# Data Model (SQLite via sqflite)
 
 All amounts are `INTEGER` paise. All timestamps are `INTEGER` epoch millis (UTC); display in IST.
 

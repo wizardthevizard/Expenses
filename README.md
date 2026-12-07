@@ -1,6 +1,6 @@
-# Hisaab
+# Tabs
 
-> *hisaab (हिसाब)* — the tally. Who paid, who owes, and where the money went.
+> *tabs* — the tally. Who paid, who owes, and where the money went.
 
 A personal expense tracker for Android, built for me, my family and friends. It is not on the Play Store and never will be: it ships as an APK from GitHub Releases.
 
@@ -33,7 +33,43 @@ A personal expense tracker for Android, built for me, my family and friends. It 
 
 ## Status
 
-📐 Planning. No app code yet. Next step: pick a design direction, then run `flutter create`.
+v0.1: the first full build. Every push to `main` builds a signed APK on GitHub Actions and publishes it as a Release.
+
+## Build
+
+Builds happen on GitHub Actions (`.github/workflows/build.yml`):
+`flutter create` fills in the Android Gradle files → `tool/patch_android.py` sets minSdk 26 and release signing → fonts → `flutter analyze` → `flutter test` → `flutter build apk`.
+
+Locally (with Flutter installed):
+
+```bash
+flutter create --platforms=android --org com.wizardthevizard --project-name tabs .
+python3 tool/patch_android.py
+bash tool/fetch_fonts.sh
+flutter test && flutter run
+```
+
+### Signing secrets (one-time)
+
+So that updates install over the old version (and keep your data), every APK must be signed with the same key. Add two repository secrets under **Settings → Secrets and variables → Actions**:
+
+| Secret | Value |
+|---|---|
+| `KEYSTORE_BASE64` | base64 of the release keystore |
+| `KEYSTORE_PASSWORD` | its password (alias `tabs`) |
+
+Without them CI falls back to a throwaway debug key.
+
+## Code map
+
+| Path | What |
+|---|---|
+| `lib/data/` | SQLite schema (`db.dart`), all queries (`repo.dart`), models, backup, native bridge |
+| `lib/sms/` | SMS parser (pure Dart, unit-tested) and ingest (rules, dedupe, drafts) |
+| `lib/domain/` | EMI maths and loan status |
+| `lib/screens/` | Home, entries, people, dues, loans, review, insights, settings, onboarding |
+| `lib/ui/` | Mono design tokens and shared widgets |
+| `android/app/src/main/kotlin/` | SMS receiver, inbox reader, notifications, app lock, encrypted backup, sharing |
 
 ## Install (once released)
 

@@ -1,0 +1,470 @@
+import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart';
+
+import '../core/dates.dart';
+import 'db.dart';
+import 'models.dart';
+
+class PersonBalance {
+  final int theyOweMe;
+  final int iOweThem;
+  const PersonBalance(this.theyOweMe, this.iOweThem);
+  int get net => theyOweMe - iOweThem;
+}
+
+class CategoryTotal {
+  final int? categoryId;
+  final int total;
+  const CategoryTotal(this.categoryId, this.total);
+}
+
+/// All reads and writes go through here. Writes bump [changes] so screens refresh.
+class Repo {
+  Repo._();
+  static final Repo i = Repo._();
+
+  final ValueNotifier<int> changes = ValueNotifier<int>(0);
+  void _changed() => changes.value++;
+
+  Database get _db => AppDb.instance.db;
+
+  // ---------------------------------------------------------------- settings
+  Future<String?> getSetting(String key) async {
+    final r = await _db.query('settings', where: 'key = ?', whereArgs: [key]);
+    return r.isEmpty ? null : r.first['value'] as String?;
+  }
+
+  Future<void> setSetting(String key, String? value) async {
+    if (value == null) {
+      await _db.delete('settings', where: 'key = ?', whereArgs: [key]);
+    } else {
+      await _db.insert('settings', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
+    }
+    _changed();
+  }
+
+  Future<int?> getInt(String key) async => int.tryParse(await getSetting(key) ?? '');
+  Future<bool> getBool(String key, {bool fallback = false}) async {
+    final v = await getSetting(key);
+    return v == null ? fallback : v == '1';
+  }
+
+  Future<void> setBool(String key, bool v) => setSetting(key, v ? '1' : '0');
+
+  // ---------------------------------------------------------------- people
+  Future<List<Person>> people({bool includeMe = false}) async {
+    final rows = await _db.query('people',
+        where: includeMe ? 'archived = 0' : 'archived = 0 AND is_me = 0', orderBy: 'is_household DESC, name COLLATE NOCASE');
+    return rows.map(Person.fromMap).toList();
+  }
+
+  Future<Person?> person(int? id) async {
+    if (id == null) return null;
+    final r = await _db.query('people', where: 'id = ?', whereArgs: [id]);
+    return r.isEmpty ? null : Person.fromMap(r.first);
+  }
+
+  Future<Map<int, Person>> peopleById() async {
+    final rows = await _db.query('people');
+    return {for (final r in rows) r['id'] as int: Person.fromMap(r)};
+  }
+
+  Future<int> savePerson(Person p) async {
+    int id;
+    if (p.id == null) {
+      id = await _db.insert('people', p.toMap());
+    } else {
+      await _db.update('people', p.toMap(), where: 'id = ?', whereArgs: [p.id]);
+      id = p.id!;
+    }
+    _changed();
+    return id;
+  }
+
+  Future<void> archivePerson(int id) async {
+    await _db.update('people', {'archived': 1}, where: 'id = ?', whereArgs: [id]);
+    _changed();
+  }
+
+  Future<Person?> personByUpi(String vpa) async {
+    final v = vpa.toLowerCase();
+    for (final p in await people()) {
+      if (p.upiIds.contains(v)) return p;
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- accounts & categories
+  Future<List<Account>> accounts() async =>
+      (await _db.query('accounts', where: 'archived = 0', orderBy: 'id')).map(Account.fromMap).toList();
+
+  Future<int> saveAccount(Account a) async {
+    int id;
+    if (a.id == null) {
+      id = await _db.insert('accounts', a.toMap());
+    } else {
+      await _db.update('accounts', a.toMap(), where: 'id = ?', whereArgs: [a.id]);
+      id = a.id!;
+    }
+    _changed();
+    return id;
+  }
+
+  Future<void> archiveAccount(int id) async {
+    await _db.update('accounts', {'archived': 1}, where: 'id = ?', whereArgs: [id]);
+    _changed();
+  }
+
+  /// Finds an account by its last digits, creating "<Bank> ··1234" if missing.
+  Future<int?> accountForSms(String? bank, String? last4) async {
+    if (last4 == null || last4.isEmpty) return null;
+    final rows = await _db.query('accounts', where: 'archived = 0');
+    for (final r in rows) {
+      final l = r['last4'] as String?;
+      if (l != null && l.isNotEmpty && (l.endsWith(last4) || last4.endsWith(l))) return r['id'] as int;
+    }
+    final id = await _db.insert('accounts', {'name': '${bank ?? 'Bank'} ··$last4', 'type': 'bank', 'last4': last4});
+    return id;
+  }
+
+  Future<List<Category>> categories({String? kind}) async => (await _db.query('categories',
+          where: kind == null ? null : 'kind = ?', whereArgs: kind == null ? null : [kind], orderBy: 'id'))
+      .map(Category.fromMap)
+      .toList();
+
+  Future<Map<int, Category>> categoriesById() async =>
+      {for (final c in await categories()) c.id!: c};
+
+  Future<int> addCategory(Category c) async {
+    final id = await _db.insert('categories', c.toMap());
+    _changed();
+    return id;
+  }
+
+  // ---------------------------------------------------------------- transactions
+  Future<int> addTxn(Txn t) async {
+    final id = await _db.transaction((tx) async {
+      final id = await tx.insert('txns', t.toMap()..remove('id'));
+      if (t.status == 'confirmed') await _applyEffects(tx, t.copyWith(id: id));
+      return id;
+    });
+    _changed();
+    return id;
+  }
+
+  Future<void> updateTxn(Txn t) async {
+    await _db.transaction((tx) async {
+      await _removeEffects(tx, t.id!);
+      await tx.update('txns', t.toMap(), where: 'id = ?', whereArgs: [t.id]);
+      if (t.status == 'confirmed') await _applyEffects(tx, t);
+    });
+    _changed();
+  }
+
+  Future<void> deleteTxn(int id) async {
+    await _db.transaction((tx) async {
+      await _removeEffects(tx, id);
+      await tx.delete('txns', where: 'id = ?', whereArgs: [id]);
+    });
+    _changed();
+  }
+
+  Future<void> _removeEffects(Transaction tx, int txnId) async {
+    await tx.delete('settlements', where: 'txn_id = ?', whereArgs: [txnId]);
+    await tx.delete('dues', where: 'txn_id = ?', whereArgs: [txnId]);
+  }
+
+  Future<void> _applyEffects(Transaction tx, Txn t) async {
+    final now = t.at.millisecondsSinceEpoch;
+    Future<void> due(int personId, String direction, String reason) => tx.insert('dues', {
+          'person_id': personId,
+          'direction': direction,
+          'amount': t.amount,
+          'txn_id': t.id,
+          'reason': reason,
+          'created_at': now,
+          'due_date': t.dueDate?.millisecondsSinceEpoch,
+        });
+
+    switch (t.kind) {
+      case TxnKind.expense:
+      case TxnKind.emi:
+        if (t.recoverFromId != null) await due(t.recoverFromId!, 'they_owe_me', 'on_behalf');
+      case TxnKind.lend:
+        if (t.personId != null) await due(t.personId!, 'they_owe_me', 'lent');
+      case TxnKind.borrow:
+        if (t.personId != null) await due(t.personId!, 'i_owe_them', 'borrowed');
+      case TxnKind.repayIn:
+        if (t.personId != null) await _settle(tx, t.personId!, 'they_owe_me', t.amount, t.id!, t.at);
+      case TxnKind.repayOut:
+        if (t.personId != null) await _settle(tx, t.personId!, 'i_owe_them', t.amount, t.id!, t.at);
+      default:
+        break;
+    }
+  }
+
+  /// Allocates [amount] to the person's oldest open dues first.
+  Future<void> _settle(Transaction tx, int personId, String direction, int amount, int txnId, DateTime at) async {
+    final open = await tx.rawQuery('''
+      SELECT d.id, d.amount - COALESCE((SELECT SUM(s.amount) FROM settlements s WHERE s.due_id = d.id), 0) AS open
+      FROM dues d WHERE d.person_id = ? AND d.direction = ? ORDER BY d.created_at, d.id''', [personId, direction]);
+    var left = amount;
+    for (final r in open) {
+      if (left <= 0) break;
+      final o = (r['open'] as int?) ?? 0;
+      if (o <= 0) continue;
+      final take = o < left ? o : left;
+      await tx.insert('settlements', {'due_id': r['id'], 'txn_id': txnId, 'amount': take, 'at': at.millisecondsSinceEpoch});
+      left -= take;
+    }
+  }
+
+  Future<Txn?> txn(int id) async {
+    final r = await _db.query('txns', where: 'id = ?', whereArgs: [id]);
+    return r.isEmpty ? null : Txn.fromMap(r.first);
+  }
+
+  Future<List<Txn>> recent({int limit = 8}) async => (await _db.query('txns',
+          where: "status = 'confirmed'", orderBy: 'at DESC, id DESC', limit: limit))
+      .map(Txn.fromMap)
+      .toList();
+
+  Future<List<Txn>> txnsBetween(DateTime start, DateTime end, {String? search, String? kind}) async {
+    final where = StringBuffer("status = 'confirmed' AND at >= ? AND at < ?");
+    final args = <Object?>[start.millisecondsSinceEpoch, end.millisecondsSinceEpoch];
+    if (kind != null) {
+      where.write(' AND kind = ?');
+      args.add(kind);
+    }
+    if (search != null && search.trim().isNotEmpty) {
+      where.write(' AND (note LIKE ? OR counterparty LIKE ?)');
+      final q = '%${search.trim()}%';
+      args..add(q)..add(q);
+    }
+    return (await _db.query('txns', where: where.toString(), whereArgs: args, orderBy: 'at DESC, id DESC'))
+        .map(Txn.fromMap)
+        .toList();
+  }
+
+  Future<List<Txn>> drafts() async =>
+      (await _db.query('txns', where: "status = 'draft'", orderBy: 'at DESC')).map(Txn.fromMap).toList();
+
+  Future<int> draftCount() async =>
+      Sqflite.firstIntValue(await _db.rawQuery("SELECT COUNT(*) FROM txns WHERE status = 'draft'")) ?? 0;
+
+  Future<List<Txn>> personHistory(int personId) async => (await _db.query('txns',
+          where: "status = 'confirmed' AND (person_id = ? OR for_person_id = ? OR recover_from_id = ?)",
+          whereArgs: [personId, personId, personId],
+          orderBy: 'at DESC',
+          limit: 200))
+      .map(Txn.fromMap)
+      .toList();
+
+  // ---------------------------------------------------------------- spending stats
+  static const _spendKinds = "('expense','emi')";
+
+  Future<int> spendBetween(DateTime start, DateTime end) async =>
+      Sqflite.firstIntValue(await _db.rawQuery(
+          "SELECT COALESCE(SUM(amount),0) FROM txns WHERE status='confirmed' AND kind IN $_spendKinds AND at >= ? AND at < ?",
+          [start.millisecondsSinceEpoch, end.millisecondsSinceEpoch])) ??
+      0;
+
+  Future<int> incomeBetween(DateTime start, DateTime end) async =>
+      Sqflite.firstIntValue(await _db.rawQuery(
+          "SELECT COALESCE(SUM(amount),0) FROM txns WHERE status='confirmed' AND kind = 'income' AND at >= ? AND at < ?",
+          [start.millisecondsSinceEpoch, end.millisecondsSinceEpoch])) ??
+      0;
+
+  /// Spend for each of the [days] days ending today (oldest first).
+  Future<List<int>> dailySpend(int days) async {
+    final today = dayStart(DateTime.now());
+    final start = today.subtract(Duration(days: days - 1));
+    final rows = await _db.rawQuery(
+        "SELECT at, amount FROM txns WHERE status='confirmed' AND kind IN $_spendKinds AND at >= ?",
+        [start.millisecondsSinceEpoch]);
+    final out = List<int>.filled(days, 0);
+    for (final r in rows) {
+      final d = dayStart(DateTime.fromMillisecondsSinceEpoch(r['at'] as int));
+      final idx = d.difference(start).inDays;
+      if (idx >= 0 && idx < days) out[idx] += r['amount'] as int;
+    }
+    return out;
+  }
+
+  Future<List<CategoryTotal>> spendByCategory(DateTime start, DateTime end) async {
+    final rows = await _db.rawQuery(
+        "SELECT category_id, SUM(amount) AS total FROM txns WHERE status='confirmed' AND kind IN $_spendKinds AND at >= ? AND at < ? GROUP BY category_id ORDER BY total DESC",
+        [start.millisecondsSinceEpoch, end.millisecondsSinceEpoch]);
+    return rows.map((r) => CategoryTotal(r['category_id'] as int?, (r['total'] as int?) ?? 0)).toList();
+  }
+
+  /// Spend done *for* other people (forPersonId -> total).
+  Future<Map<int, int>> spendByFor(DateTime start, DateTime end) async {
+    final rows = await _db.rawQuery(
+        "SELECT for_person_id, SUM(amount) AS total FROM txns WHERE status='confirmed' AND kind IN $_spendKinds AND for_person_id IS NOT NULL AND at >= ? AND at < ? GROUP BY for_person_id ORDER BY total DESC",
+        [start.millisecondsSinceEpoch, end.millisecondsSinceEpoch]);
+    return {for (final r in rows) r['for_person_id'] as int: (r['total'] as int?) ?? 0};
+  }
+
+  /// Total spend for each of the last [n] months, oldest first.
+  Future<List<int>> monthlySpend(int n) async {
+    final now = DateTime.now();
+    final out = <int>[];
+    for (var k = n - 1; k >= 0; k--) {
+      final s = DateTime(now.year, now.month - k);
+      out.add(await spendBetween(s, DateTime(s.year, s.month + 1)));
+    }
+    return out;
+  }
+
+  // ---------------------------------------------------------------- dues
+  static const _dueSelect = '''
+    SELECT d.*,
+      COALESCE((SELECT SUM(s.amount) FROM settlements s WHERE s.due_id = d.id), 0) AS settled,
+      COALESCE(NULLIF(t.note, ''), t.counterparty, c.name, '') AS title,
+      t.for_person_id AS for_person_id
+    FROM dues d JOIN txns t ON t.id = d.txn_id LEFT JOIN categories c ON c.id = t.category_id''';
+
+  Future<List<Due>> dues({int? personId, bool openOnly = true}) async {
+    final where = <String>[];
+    final args = <Object?>[];
+    if (personId != null) {
+      where.add('d.person_id = ?');
+      args.add(personId);
+    }
+    final sql = '$_dueSelect ${where.isEmpty ? '' : 'WHERE ${where.join(' AND ')}'} ORDER BY d.created_at DESC';
+    final list = (await _db.rawQuery(sql, args)).map(Due.fromMap).toList();
+    return openOnly ? list.where((d) => d.outstanding > 0).toList() : list;
+  }
+
+  Future<Map<int, PersonBalance>> balances() async {
+    final rows = await _db.rawQuery('''
+      SELECT d.person_id AS pid, d.direction AS dir,
+        SUM(d.amount - COALESCE((SELECT SUM(s.amount) FROM settlements s WHERE s.due_id = d.id), 0)) AS open
+      FROM dues d GROUP BY d.person_id, d.direction''');
+    final map = <int, List<int>>{};
+    for (final r in rows) {
+      final e = map.putIfAbsent(r['pid'] as int, () => [0, 0]);
+      final v = (r['open'] as int?) ?? 0;
+      if (r['dir'] == 'they_owe_me') {
+        e[0] += v;
+      } else {
+        e[1] += v;
+      }
+    }
+    return map.map((k, v) => MapEntry(k, PersonBalance(v[0], v[1])));
+  }
+
+  Future<DateTime?> lastSettlementWith(int personId) async {
+    final v = Sqflite.firstIntValue(await _db.rawQuery(
+        'SELECT MAX(s.at) FROM settlements s JOIN dues d ON d.id = s.due_id WHERE d.person_id = ?', [personId]));
+    return v == null ? null : DateTime.fromMillisecondsSinceEpoch(v);
+  }
+
+  // ---------------------------------------------------------------- loans
+  Future<List<Loan>> loans() async =>
+      (await _db.query('loans', orderBy: 'closed, start DESC')).map(Loan.fromMap).toList();
+
+  Future<Loan?> loan(int id) async {
+    final r = await _db.query('loans', where: 'id = ?', whereArgs: [id]);
+    return r.isEmpty ? null : Loan.fromMap(r.first);
+  }
+
+  Future<int> saveLoan(Loan l) async {
+    int id;
+    if (l.id == null) {
+      id = await _db.insert('loans', l.toMap());
+    } else {
+      await _db.update('loans', l.toMap(), where: 'id = ?', whereArgs: [l.id]);
+      id = l.id!;
+    }
+    _changed();
+    return id;
+  }
+
+  Future<void> deleteLoan(int id) async {
+    await _db.delete('loans', where: 'id = ?', whereArgs: [id]);
+    _changed();
+  }
+
+  Future<List<Txn>> loanPayments(int loanId) async => (await _db.query('txns',
+          where: "loan_id = ? AND status = 'confirmed'", whereArgs: [loanId], orderBy: 'at'))
+      .map(Txn.fromMap)
+      .toList();
+
+  // ---------------------------------------------------------------- rules
+  Future<List<Rule>> rules() async => (await _db.query('rules', orderBy: 'hits DESC')).map(Rule.fromMap).toList();
+
+  Future<void> saveRule(Rule r) async {
+    await _db.insert('rules', r.toMap()..remove('id'), conflictAlgorithm: ConflictAlgorithm.replace);
+    _changed();
+  }
+
+  Future<void> deleteRule(int id) async {
+    await _db.delete('rules', where: 'id = ?', whereArgs: [id]);
+    _changed();
+  }
+
+  Future<Rule?> ruleFor({String? vpa, String? counterparty}) async {
+    if (vpa != null && vpa.isNotEmpty) {
+      final r = await _db.query('rules',
+          where: "match_field = 'vpa' AND match_value = ?", whereArgs: [vpa.toLowerCase()]);
+      if (r.isNotEmpty) return Rule.fromMap(r.first);
+    }
+    if (counterparty != null && counterparty.isNotEmpty) {
+      final r = await _db.query('rules',
+          where: "match_field = 'counterparty' AND match_value = ?", whereArgs: [counterparty.toLowerCase()]);
+      if (r.isNotEmpty) return Rule.fromMap(r.first);
+    }
+    return null;
+  }
+
+  Future<void> bumpRule(int id) async =>
+      _db.rawUpdate('UPDATE rules SET hits = hits + 1 WHERE id = ?', [id]);
+
+  // ---------------------------------------------------------------- sms
+  /// Stores an SMS once. Returns its row id, or null when already seen.
+  Future<int?> insertSms(int androidId, String sender, String body, DateTime at, String status) async {
+    final id = await _db.insert(
+        'sms', {'android_id': androidId, 'sender': sender, 'body': body, 'received_at': at.millisecondsSinceEpoch, 'status': status},
+        conflictAlgorithm: ConflictAlgorithm.ignore);
+    return id <= 0 ? null : id;
+  }
+
+  Future<bool> smsSeen(int androidId) async =>
+      (await _db.query('sms', columns: ['id'], where: 'android_id = ?', whereArgs: [androidId])).isNotEmpty;
+
+  Future<SmsRecord?> sms(int? id) async {
+    if (id == null) return null;
+    final r = await _db.query('sms', where: 'id = ?', whereArgs: [id]);
+    return r.isEmpty ? null : SmsRecord.fromMap(r.first);
+  }
+
+  /// True if a transaction with the same reference, or the same amount and
+  /// direction within 3 minutes, already exists.
+  Future<bool> isDuplicate({String? ref, required int amount, required bool out, required DateTime at}) async {
+    if (ref != null && ref.isNotEmpty) {
+      final r = await _db.query('txns', columns: ['id'], where: 'ref = ?', whereArgs: [ref]);
+      if (r.isNotEmpty) return true;
+    }
+    final kinds = out ? "('expense','lend','repay_out','emi')" : "('income','borrow','repay_in')";
+    final w = const Duration(minutes: 3).inMilliseconds;
+    final r = await _db.rawQuery(
+        "SELECT id FROM txns WHERE source = 'sms' AND amount = ? AND kind IN $kinds AND at BETWEEN ? AND ?",
+        [amount, at.millisecondsSinceEpoch - w, at.millisecondsSinceEpoch + w]);
+    return r.isNotEmpty;
+  }
+
+  /// Marks the source SMS of a dismissed draft as ignored and deletes the draft.
+  Future<void> ignoreDraft(Txn t) async {
+    await _db.transaction((tx) async {
+      await tx.delete('txns', where: 'id = ?', whereArgs: [t.id]);
+      if (t.smsId != null) {
+        await tx.update('sms', {'status': 'ignored'}, where: 'id = ?', whereArgs: [t.smsId]);
+      }
+    });
+    _changed();
+  }
+
+  void notifyChanged() => _changed();
+}

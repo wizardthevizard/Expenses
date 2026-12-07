@@ -1,0 +1,466 @@
+/// Plain data classes mapped to SQLite rows. Amounts are paise.
+library;
+
+class TxnKind {
+  static const expense = 'expense';
+  static const income = 'income';
+  static const lend = 'lend'; // I gave money to someone -> they owe me
+  static const borrow = 'borrow'; // someone gave me money -> I owe them
+  static const repayIn = 'repay_in'; // someone paid me back
+  static const repayOut = 'repay_out'; // I paid someone back
+  static const emi = 'emi'; // loan instalment paid (or received for given loans)
+
+  static const all = [expense, income, lend, borrow, repayIn, repayOut, emi];
+
+  static String label(String k) => switch (k) {
+        expense => 'Expense',
+        income => 'Income',
+        lend => 'Lent',
+        borrow => 'Borrowed',
+        repayIn => 'Got back',
+        repayOut => 'Paid back',
+        emi => 'Loan EMI',
+        _ => k,
+      };
+
+  /// Money leaving my pocket.
+  static bool isOut(String k) => k == expense || k == lend || k == repayOut || k == emi;
+  static bool needsPerson(String k) => k == lend || k == borrow || k == repayIn || k == repayOut;
+}
+
+class Person {
+  final int? id;
+  final String name;
+  final String? photoPath;
+  final String? relation;
+  final String? phone;
+  final List<String> upiIds;
+  final bool isMe;
+  final bool isHousehold;
+
+  /// When something is bought *for* this person, recover it from [recoverFromId].
+  final int? recoverFromId;
+
+  const Person({
+    this.id,
+    required this.name,
+    this.photoPath,
+    this.relation,
+    this.phone,
+    this.upiIds = const [],
+    this.isMe = false,
+    this.isHousehold = false,
+    this.recoverFromId,
+  });
+
+  String get initials {
+    final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1)).toUpperCase();
+  }
+
+  factory Person.fromMap(Map<String, Object?> m) => Person(
+        id: m['id'] as int?,
+        name: m['name'] as String,
+        photoPath: m['photo_path'] as String?,
+        relation: m['relation'] as String?,
+        phone: m['phone'] as String?,
+        upiIds: ((m['upi_ids'] as String?) ?? '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .where((s) => s.isNotEmpty)
+            .toList(),
+        isMe: (m['is_me'] as int? ?? 0) == 1,
+        isHousehold: (m['is_household'] as int? ?? 0) == 1,
+        recoverFromId: m['recover_from_id'] as int?,
+      );
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'name': name,
+        'photo_path': photoPath,
+        'relation': relation,
+        'phone': phone,
+        'upi_ids': upiIds.join(','),
+        'is_me': isMe ? 1 : 0,
+        'is_household': isHousehold ? 1 : 0,
+        'recover_from_id': recoverFromId,
+      };
+
+  Person copyWith({
+    String? name,
+    String? photoPath,
+    String? relation,
+    String? phone,
+    List<String>? upiIds,
+    int? recoverFromId,
+    bool clearRecoverFrom = false,
+    bool clearPhoto = false,
+  }) =>
+      Person(
+        id: id,
+        name: name ?? this.name,
+        photoPath: clearPhoto ? null : (photoPath ?? this.photoPath),
+        relation: relation ?? this.relation,
+        phone: phone ?? this.phone,
+        upiIds: upiIds ?? this.upiIds,
+        isMe: isMe,
+        isHousehold: isHousehold,
+        recoverFromId: clearRecoverFrom ? null : (recoverFromId ?? this.recoverFromId),
+      );
+}
+
+class Account {
+  final int? id;
+  final String name;
+  final String type; // bank, cash, card, wallet
+  final String? last4;
+  final int openingBalance;
+
+  const Account({this.id, required this.name, this.type = 'bank', this.last4, this.openingBalance = 0});
+
+  factory Account.fromMap(Map<String, Object?> m) => Account(
+        id: m['id'] as int?,
+        name: m['name'] as String,
+        type: m['type'] as String? ?? 'bank',
+        last4: m['last4'] as String?,
+        openingBalance: m['opening_balance'] as int? ?? 0,
+      );
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'name': name,
+        'type': type,
+        'last4': last4,
+        'opening_balance': openingBalance,
+      };
+}
+
+class Category {
+  final int? id;
+  final String name;
+  final String kind; // expense | income
+  final String icon; // key into ui/icons.dart
+
+  const Category({this.id, required this.name, this.kind = 'expense', this.icon = 'other'});
+
+  factory Category.fromMap(Map<String, Object?> m) => Category(
+        id: m['id'] as int?,
+        name: m['name'] as String,
+        kind: m['kind'] as String? ?? 'expense',
+        icon: m['icon'] as String? ?? 'other',
+      );
+
+  Map<String, Object?> toMap() => {if (id != null) 'id': id, 'name': name, 'kind': kind, 'icon': icon};
+}
+
+class Txn {
+  final int? id;
+  final String kind;
+  final int amount;
+  final DateTime at;
+  final int? accountId;
+  final int? categoryId;
+  final String? counterparty; // merchant / VPA / name as seen in SMS
+  final int? personId; // who I paid / got money from (lend, borrow, repay)
+  final int? forPersonId; // whom an expense was for (null = me)
+  final int? recoverFromId; // who owes this back
+  final String? note;
+  final String status; // draft | confirmed
+  final String source; // manual | sms
+  final int? smsId;
+  final int? loanId;
+  final String? ref;
+  final DateTime? dueDate; // for lend / borrow
+
+  const Txn({
+    this.id,
+    required this.kind,
+    required this.amount,
+    required this.at,
+    this.accountId,
+    this.categoryId,
+    this.counterparty,
+    this.personId,
+    this.forPersonId,
+    this.recoverFromId,
+    this.note,
+    this.status = 'confirmed',
+    this.source = 'manual',
+    this.smsId,
+    this.loanId,
+    this.ref,
+    this.dueDate,
+  });
+
+  bool get isDraft => status == 'draft';
+
+  factory Txn.fromMap(Map<String, Object?> m) => Txn(
+        id: m['id'] as int?,
+        kind: m['kind'] as String,
+        amount: m['amount'] as int,
+        at: DateTime.fromMillisecondsSinceEpoch(m['at'] as int),
+        accountId: m['account_id'] as int?,
+        categoryId: m['category_id'] as int?,
+        counterparty: m['counterparty'] as String?,
+        personId: m['person_id'] as int?,
+        forPersonId: m['for_person_id'] as int?,
+        recoverFromId: m['recover_from_id'] as int?,
+        note: m['note'] as String?,
+        status: m['status'] as String? ?? 'confirmed',
+        source: m['source'] as String? ?? 'manual',
+        smsId: m['sms_id'] as int?,
+        loanId: m['loan_id'] as int?,
+        ref: m['ref'] as String?,
+        dueDate: m['due_date'] == null ? null : DateTime.fromMillisecondsSinceEpoch(m['due_date'] as int),
+      );
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'kind': kind,
+        'amount': amount,
+        'at': at.millisecondsSinceEpoch,
+        'account_id': accountId,
+        'category_id': categoryId,
+        'counterparty': counterparty,
+        'person_id': personId,
+        'for_person_id': forPersonId,
+        'recover_from_id': recoverFromId,
+        'note': note,
+        'status': status,
+        'source': source,
+        'sms_id': smsId,
+        'loan_id': loanId,
+        'ref': ref,
+        'due_date': dueDate?.millisecondsSinceEpoch,
+      };
+
+  Txn copyWith({
+    int? id,
+    String? kind,
+    int? amount,
+    DateTime? at,
+    int? accountId,
+    int? categoryId,
+    String? counterparty,
+    int? personId,
+    int? forPersonId,
+    int? recoverFromId,
+    String? note,
+    String? status,
+    int? loanId,
+    DateTime? dueDate,
+    bool clearPerson = false,
+    bool clearFor = false,
+    bool clearRecover = false,
+    bool clearCategory = false,
+    bool clearLoan = false,
+    bool clearDue = false,
+  }) =>
+      Txn(
+        id: id ?? this.id,
+        kind: kind ?? this.kind,
+        amount: amount ?? this.amount,
+        at: at ?? this.at,
+        accountId: accountId ?? this.accountId,
+        categoryId: clearCategory ? null : (categoryId ?? this.categoryId),
+        counterparty: counterparty ?? this.counterparty,
+        personId: clearPerson ? null : (personId ?? this.personId),
+        forPersonId: clearFor ? null : (forPersonId ?? this.forPersonId),
+        recoverFromId: clearRecover ? null : (recoverFromId ?? this.recoverFromId),
+        note: note ?? this.note,
+        status: status ?? this.status,
+        source: source,
+        smsId: smsId,
+        loanId: clearLoan ? null : (loanId ?? this.loanId),
+        ref: ref,
+        dueDate: clearDue ? null : (dueDate ?? this.dueDate),
+      );
+}
+
+/// One receivable / payable item.
+class Due {
+  final int id;
+  final int personId;
+  final String direction; // they_owe_me | i_owe_them
+  final int amount;
+  final int settled;
+  final int txnId;
+  final String reason; // lent | borrowed | on_behalf
+  final DateTime createdAt;
+  final DateTime? dueDate;
+  // Joined from the source transaction for display:
+  final String? title;
+  final int? forPersonId;
+
+  const Due({
+    required this.id,
+    required this.personId,
+    required this.direction,
+    required this.amount,
+    required this.settled,
+    required this.txnId,
+    required this.reason,
+    required this.createdAt,
+    this.dueDate,
+    this.title,
+    this.forPersonId,
+  });
+
+  int get outstanding => amount - settled;
+  bool get theyOweMe => direction == 'they_owe_me';
+
+  factory Due.fromMap(Map<String, Object?> m) => Due(
+        id: m['id'] as int,
+        personId: m['person_id'] as int,
+        direction: m['direction'] as String,
+        amount: m['amount'] as int,
+        settled: (m['settled'] as int?) ?? 0,
+        txnId: m['txn_id'] as int,
+        reason: m['reason'] as String,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(m['created_at'] as int),
+        dueDate: m['due_date'] == null ? null : DateTime.fromMillisecondsSinceEpoch(m['due_date'] as int),
+        title: m['title'] as String?,
+        forPersonId: m['for_person_id'] as int?,
+      );
+}
+
+class Loan {
+  final int? id;
+  final String direction; // taken | given
+  final String name; // e.g. "Bike loan"
+  final String? lender; // institution or person name
+  final int? personId;
+  final int principal;
+  final int rateBp; // annual rate in basis points, 1050 = 10.5%
+  final String interestType; // none | simple | reducing
+  final DateTime start;
+  final int tenureMonths;
+  final int emi; // computed or entered
+  final String? smsHint; // text that identifies its EMI SMS, e.g. loan a/c last 4
+  final bool closed;
+
+  const Loan({
+    this.id,
+    required this.direction,
+    required this.name,
+    this.lender,
+    this.personId,
+    required this.principal,
+    this.rateBp = 0,
+    this.interestType = 'reducing',
+    required this.start,
+    this.tenureMonths = 12,
+    this.emi = 0,
+    this.smsHint,
+    this.closed = false,
+  });
+
+  factory Loan.fromMap(Map<String, Object?> m) => Loan(
+        id: m['id'] as int?,
+        direction: m['direction'] as String,
+        name: m['name'] as String,
+        lender: m['lender'] as String?,
+        personId: m['person_id'] as int?,
+        principal: m['principal'] as int,
+        rateBp: m['rate_bp'] as int? ?? 0,
+        interestType: m['interest_type'] as String? ?? 'reducing',
+        start: DateTime.fromMillisecondsSinceEpoch(m['start'] as int),
+        tenureMonths: m['tenure_months'] as int? ?? 12,
+        emi: m['emi'] as int? ?? 0,
+        smsHint: m['sms_hint'] as String?,
+        closed: (m['closed'] as int? ?? 0) == 1,
+      );
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'direction': direction,
+        'name': name,
+        'lender': lender,
+        'person_id': personId,
+        'principal': principal,
+        'rate_bp': rateBp,
+        'interest_type': interestType,
+        'start': start.millisecondsSinceEpoch,
+        'tenure_months': tenureMonths,
+        'emi': emi,
+        'sms_hint': smsHint,
+        'closed': closed ? 1 : 0,
+      };
+}
+
+class Rule {
+  final int? id;
+  final String matchField; // vpa | counterparty
+  final String matchValue; // lower-case
+  final int? categoryId;
+  final int? personId;
+  final int? forPersonId;
+  final String? kind;
+  final bool autoConfirm;
+  final int hits;
+
+  const Rule({
+    this.id,
+    required this.matchField,
+    required this.matchValue,
+    this.categoryId,
+    this.personId,
+    this.forPersonId,
+    this.kind,
+    this.autoConfirm = false,
+    this.hits = 0,
+  });
+
+  factory Rule.fromMap(Map<String, Object?> m) => Rule(
+        id: m['id'] as int?,
+        matchField: m['match_field'] as String,
+        matchValue: m['match_value'] as String,
+        categoryId: m['category_id'] as int?,
+        personId: m['person_id'] as int?,
+        forPersonId: m['for_person_id'] as int?,
+        kind: m['kind'] as String?,
+        autoConfirm: (m['auto_confirm'] as int? ?? 0) == 1,
+        hits: m['hits'] as int? ?? 0,
+      );
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'match_field': matchField,
+        'match_value': matchValue,
+        'category_id': categoryId,
+        'person_id': personId,
+        'for_person_id': forPersonId,
+        'kind': kind,
+        'auto_confirm': autoConfirm ? 1 : 0,
+        'hits': hits,
+      };
+}
+
+class SmsRecord {
+  final int? id;
+  final int androidId;
+  final String sender;
+  final String body;
+  final DateTime receivedAt;
+  final String status; // parsed | ignored
+
+  const SmsRecord({
+    this.id,
+    required this.androidId,
+    required this.sender,
+    required this.body,
+    required this.receivedAt,
+    this.status = 'parsed',
+  });
+
+  factory SmsRecord.fromMap(Map<String, Object?> m) => SmsRecord(
+        id: m['id'] as int?,
+        androidId: m['android_id'] as int,
+        sender: m['sender'] as String,
+        body: m['body'] as String,
+        receivedAt: DateTime.fromMillisecondsSinceEpoch(m['received_at'] as int),
+        status: m['status'] as String? ?? 'parsed',
+      );
+}

@@ -1,0 +1,373 @@
+import 'package:flutter/material.dart';
+
+import '../core/money.dart';
+import '../data/backup.dart';
+import '../data/models.dart';
+import '../data/native.dart';
+import '../data/repo.dart';
+import '../sms/sms_ingest.dart';
+import '../ui/tokens.dart';
+import '../ui/widgets.dart';
+import 'person_edit.dart';
+import 'sms_setup.dart';
+
+class _SD {
+  final String name;
+  final String upi;
+  final int budget;
+  final bool lock;
+  final bool sms;
+  final bool notify;
+  final List<Account> accounts;
+  final List<Rule> rules;
+  final Map<int, Category> cats;
+  final Map<int, Person> people;
+  final List<Person> recoverRules;
+  const _SD(this.name, this.upi, this.budget, this.lock, this.sms, this.notify, this.accounts, this.rules, this.cats, this.people,
+      this.recoverRules);
+}
+
+class SettingsScreen extends StatelessWidget {
+  const SettingsScreen({super.key});
+
+  Future<_SD> _load() async {
+    final r = Repo.i;
+    final people = await r.people();
+    return _SD(
+      await r.getSetting('my_name') ?? '',
+      await r.getSetting('my_upi') ?? '',
+      await r.getInt('monthly_budget') ?? 0,
+      await r.getBool('lock_enabled'),
+      await r.getBool(SmsIngest.enabledKey) && await Native.hasSmsPermission(),
+      await r.getBool('notify', fallback: true),
+      await r.accounts(),
+      await r.rules(),
+      await r.categoriesById(),
+      await r.peopleById(),
+      people.where((p) => p.recoverFromId != null).toList(),
+    );
+  }
+
+  Future<String?> _text(BuildContext context, String title, String initial,
+      {String? hint, TextInputType type = TextInputType.text, bool obscure = false}) {
+    final c = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: C.panel,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.card), side: const BorderSide(color: C.border)),
+        title: Text(title, style: T.title),
+        content: TextField(
+          controller: c,
+          autofocus: true,
+          obscureText: obscure,
+          keyboardType: type,
+          style: T.body,
+          decoration: fieldDecoration(title, hint: hint),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d), child: const Text('Cancel', style: TextStyle(color: C.textSecondary))),
+          TextButton(
+            onPressed: () => Navigator.pop(d, c.text),
+            child: const Text('Save', style: TextStyle(color: C.text, fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _export(BuildContext context) async {
+    final pw = await _text(context, 'Backup password', '', hint: 'At least 6 characters', obscure: true);
+    if (pw == null) return;
+    if (pw.length < 6) {
+      if (context.mounted) toast(context, 'Use at least 6 characters');
+      return;
+    }
+    final json = await Backup.exportJson();
+    final now = DateTime.now();
+    final name = 'tabs-${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}.tabsbackup';
+    final ok = await Native.exportBackup(name, json, pw);
+    if (context.mounted) {
+      toast(context, ok ? 'Backup saved. Keep the password safe: without it the file cannot be opened.' : 'Backup cancelled');
+    }
+  }
+
+  Future<void> _import(BuildContext context) async {
+    final sure = await confirm(context, 'Restore a backup?', 'This replaces everything in Tabs with the backup.', yes: 'Choose file');
+    if (!sure || !context.mounted) return;
+    final pw = await _text(context, 'Backup password', '', obscure: true);
+    if (pw == null) return;
+    try {
+      final json = await Native.importBackup(pw);
+      if (json == null) return;
+      await Backup.importJson(json);
+      if (context.mounted) toast(context, 'Backup restored');
+    } catch (e) {
+      if (context.mounted) toast(context, '$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: C.ground,
+      body: SafeArea(
+        child: Column(children: [
+          const ScreenHeader('Settings'),
+          Expanded(
+            child: Live<_SD>(
+              load: _load,
+              builder: (context, d) => ListView(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+                children: [
+                  const SectionHeader('You'),
+                  RowsCard(children: [
+                    _Item(
+                      icon: Icons.person_outline,
+                      title: 'Name',
+                      value: d.name.isEmpty ? 'Not set' : d.name,
+                      onTap: () async {
+                        final v = await _text(context, 'Your name', d.name);
+                        if (v == null) return;
+                        await Repo.i.setSetting('my_name', v.trim());
+                        final me = (await Repo.i.people(includeMe: true)).where((p) => p.isMe).toList();
+                        if (me.isNotEmpty && v.trim().isNotEmpty) await Repo.i.savePerson(me.first.copyWith(name: v.trim()));
+                      },
+                    ),
+                    _Item(
+                      icon: Icons.qr_code_2,
+                      title: 'Your UPI ID',
+                      value: d.upi.isEmpty ? 'Not set · used in reminders' : d.upi,
+                      onTap: () async {
+                        final v = await _text(context, 'Your UPI ID', d.upi, hint: 'you@okaxis', type: TextInputType.emailAddress);
+                        if (v != null) await Repo.i.setSetting('my_upi', v.trim().toLowerCase());
+                      },
+                    ),
+                    _Item(
+                      icon: Icons.savings_outlined,
+                      title: 'Monthly budget',
+                      value: d.budget == 0 ? 'Not set' : inr(d.budget),
+                      onTap: () async {
+                        final v = await _text(context, 'Monthly budget (₹)', d.budget == 0 ? '' : '${d.budget ~/ 100}',
+                            type: TextInputType.number);
+                        if (v == null) return;
+                        final p = parsePaise(v);
+                        await Repo.i.setSetting('monthly_budget', p == null || p <= 0 ? null : '$p');
+                      },
+                    ),
+                  ]),
+                  const SectionHeader('SMS capture'),
+                  ToggleRow(
+                    icon: Icons.mail_outline,
+                    label: 'Auto-capture SMS',
+                    value: d.sms,
+                    onChanged: (v) async {
+                      if (v) {
+                        await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SmsSetupScreen()));
+                      } else {
+                        await Repo.i.setBool(SmsIngest.enabledKey, false);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  ToggleRow(
+                    icon: Icons.notifications_none,
+                    label: 'Notify me about new payments',
+                    value: d.notify,
+                    onChanged: (v) async {
+                      await Repo.i.setBool('notify', v);
+                      await Native.setNotify(v);
+                      if (v) await Native.requestNotificationPermission();
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  RowsCard(children: [
+                    _Item(
+                      icon: Icons.history,
+                      title: 'Re-scan last 90 days',
+                      value: 'Finds payments that were missed',
+                      onTap: () async {
+                        final n = await SmsIngest.scan(since: DateTime.now().subtract(const Duration(days: 90)));
+                        if (context.mounted) toast(context, n == 0 ? 'Nothing new found' : 'Found $n new payments');
+                      },
+                    ),
+                  ]),
+                  const SectionHeader('Accounts'),
+                  RowsCard(children: [
+                    for (final a in d.accounts)
+                      _Item(
+                        icon: a.type == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined,
+                        title: a.name,
+                        value: a.last4 == null ? a.type : 'Ending ${a.last4}',
+                        onTap: () => _editAccount(context, a),
+                      ),
+                    _Item(icon: Icons.add, title: 'Add account', value: 'Bank, card or wallet', onTap: () => _editAccount(context, null)),
+                  ]),
+                  const SectionHeader('Recover rules'),
+                  RowsCard(children: [
+                    if (d.recoverRules.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 14),
+                        child: Text('Open a person (e.g. your brother) → Edit → "Recover from" to set who pays back for them.',
+                            style: T.label),
+                      ),
+                    for (final p in d.recoverRules)
+                      _Item(
+                        icon: Icons.undo,
+                        title: 'For ${p.name} → ${d.people[p.recoverFromId]?.name ?? '?'}',
+                        value: 'Bought for ${p.name}, recovered from ${d.people[p.recoverFromId]?.name ?? '?'}',
+                        onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => PersonEditScreen(person: p))),
+                      ),
+                  ]),
+                  const SectionHeader('Learned from SMS'),
+                  RowsCard(children: [
+                    if (d.rules.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 14),
+                        child: Text('When you review an SMS payment and keep "Remember" on, it shows up here.', style: T.label),
+                      ),
+                    for (final r in d.rules)
+                      _Item(
+                        icon: r.autoConfirm ? Icons.bolt_outlined : Icons.auto_fix_high_outlined,
+                        title: r.matchValue,
+                        value: [
+                          if (r.kind != null) TxnKind.label(r.kind!),
+                          if (d.cats[r.categoryId] != null) d.cats[r.categoryId]!.name,
+                          if (d.people[r.personId] != null) d.people[r.personId]!.name,
+                          if (d.people[r.forPersonId] != null) 'for ${d.people[r.forPersonId]!.name}',
+                          if (r.autoConfirm) 'auto',
+                          '${r.hits}×',
+                        ].join(' · '),
+                        trailing: IconButton(
+                          tooltip: 'Delete rule',
+                          icon: const Icon(Icons.close, size: 18, color: C.muted),
+                          onPressed: () => Repo.i.deleteRule(r.id!),
+                        ),
+                      ),
+                  ]),
+                  const SectionHeader('Privacy & backup'),
+                  ToggleRow(
+                    icon: Icons.lock_outline,
+                    label: 'App lock',
+                    sub: 'Uses your phone PIN or fingerprint',
+                    value: d.lock,
+                    onChanged: (v) async {
+                      if (v && !await Native.deviceSecure()) {
+                        if (context.mounted) toast(context, 'Set a screen lock on your phone first');
+                        return;
+                      }
+                      if (v && !await Native.authenticate()) return;
+                      await Repo.i.setBool('lock_enabled', v);
+                    },
+                  ),
+                  const SizedBox(height: 8),
+                  RowsCard(children: [
+                    _Item(
+                      icon: Icons.cloud_upload_outlined,
+                      title: 'Back up',
+                      value: 'Encrypted file → Drive, Downloads…',
+                      onTap: () => _export(context),
+                    ),
+                    _Item(icon: Icons.restore, title: 'Restore', value: 'From a .tabsbackup file', onTap: () => _import(context)),
+                  ]),
+                  const SizedBox(height: 24),
+                  const Center(child: Text('Tabs 0.1 · data stays on this phone', style: T.small)),
+                ],
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _editAccount(BuildContext context, Account? a) async {
+    final name = TextEditingController(text: a?.name ?? '');
+    final last4 = TextEditingController(text: a?.last4 ?? '');
+    var type = a?.type ?? 'bank';
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setSt) => Padding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(c).viewInsets.bottom),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(a == null ? 'New account' : 'Edit account', style: T.title),
+            const SizedBox(height: 14),
+            ChoiceChips<String>(
+              options: const ['bank', 'card', 'wallet', 'cash'],
+              selected: type,
+              label: (v) => v[0].toUpperCase() + v.substring(1),
+              onSelected: (v) => setSt(() => type = v),
+            ),
+            const SizedBox(height: 12),
+            TextField(controller: name, style: T.body, decoration: fieldDecoration('Name', hint: 'HDFC Savings')),
+            const SizedBox(height: 10),
+            TextField(
+              controller: last4,
+              style: T.body,
+              keyboardType: TextInputType.number,
+              maxLength: 4,
+              decoration: fieldDecoration('Last 4 digits (matches SMS)'),
+            ),
+            const SizedBox(height: 6),
+            Row(children: [
+              if (a != null && a.type != 'cash') ...[
+                Expanded(
+                  child: PillButton(
+                    label: 'Remove',
+                    primary: false,
+                    onTap: () async {
+                      await Repo.i.archiveAccount(a.id!);
+                      if (c.mounted) Navigator.pop(c, false);
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(child: PillButton(label: 'Save', onTap: () => Navigator.pop(c, true))),
+            ]),
+          ]),
+        ),
+      ),
+    );
+    if (saved == true && name.text.trim().isNotEmpty) {
+      await Repo.i.saveAccount(Account(
+        id: a?.id,
+        name: name.text.trim(),
+        type: type,
+        last4: last4.text.trim().isEmpty ? null : last4.text.trim(),
+        openingBalance: a?.openingBalance ?? 0,
+      ));
+    }
+  }
+}
+
+class _Item extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String value;
+  final VoidCallback? onTap;
+  final Widget? trailing;
+  const _Item({required this.icon, required this.title, required this.value, this.onTap, this.trailing});
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Row(children: [
+            Icon(icon, size: 20, color: C.textSecondary),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: T.body, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(value, style: T.small, maxLines: 2, overflow: TextOverflow.ellipsis),
+              ]),
+            ),
+            trailing ?? (onTap != null ? const Icon(Icons.chevron_right, color: C.muted, size: 20) : const SizedBox()),
+          ]),
+        ),
+      );
+}

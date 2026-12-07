@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification icon: a rupee mark inside a rounded tag. Must be white-only. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7,6h10v1.6h-3.1c0.5,0.5 0.8,1.1 0.9,1.8H17V11h-2.2c-0.3,1.9 -1.9,3.2 -4,3.4L15.2,18h-2.3l-4,-3.6V13h1.6c1.2,0 2.1,-0.7 2.4,-2H7V9.4h5.8c-0.3,-1.1 -1.2,-1.8 -2.4,-1.8H7z" />
+</vector>

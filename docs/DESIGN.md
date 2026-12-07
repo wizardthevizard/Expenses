@@ -47,7 +47,7 @@ Based on a user-supplied reference: a dark smart-home AC control panel. Pure bla
 
 ## 3. Chosen direction
 
-**Leaning D — Mono** (user prefers black & white). Final tokens go here and in `lib/ui/tokens.dart` once confirmed.
+**D — Mono.** Tokens live in `lib/ui/tokens.dart` (colours `C`, radii `R`, text `T`).
 
 ## 4. Fixed across all directions
 

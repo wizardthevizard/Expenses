@@ -3,7 +3,7 @@
 | Milestone | Scope | Done when |
 |---|---|---|
 | **M0 — Plan** | Docs, repo, design direction chosen | Design picked + tokens in DESIGN.md |
-| **M1 — Skeleton** | `flutter create`, theme/tokens, router, Drift DB with accounts/categories/people/transactions, CI building an APK | Installable APK from GitHub Actions |
+| **M1 — Skeleton** | `flutter create`, theme/tokens, sqflite DB with accounts/categories/people/transactions, CI building an APK | Installable APK from GitHub Actions |
 | **M2 — Manual core** | Add/edit transactions, accounts, categories, people with photos, home dashboard | I use it manually for a week |
 | **M3 — Dues & Dad rule** | For / Recover-from fields, rules, dues & settlements, person pages, "Dad owes" screen, share statement | Accurate Dad statement for one month |
 | **M4 — SMS** | Kotlin receiver + backfill, parser for my banks, review inbox, dedupe, learn rules, notifications | 90%+ of my UPI spends auto-captured |
