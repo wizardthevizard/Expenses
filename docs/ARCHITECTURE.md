@@ -1,0 +1,69 @@
+# Architecture
+
+## 1. Overview
+
+```
+┌──────────────────────── Flutter UI (screens, widgets) ────────────────────────┐
+│  Home · Transactions · People · Dues · Loans · Insights · Review inbox · Settings │
+└───────────────▲───────────────────────────────────────────────────────────────┘
+                │ Riverpod providers (state, streams)
+┌───────────────┴──────────── Domain layer (pure Dart) ─────────────────────────┐
+│ Use-cases: AddTransaction, SettleDues, ApplyRules, ComputeBalances, EmiSchedule │
+│ Models: Money (paise int), Txn, Person, Loan, Rule…                             │
+└───────────────▲───────────────────────────────▲──────────────────────────────┘
+                │                               │
+┌───────────────┴───────── Data layer ──────────┴────────────────────────────────┐
+│ Drift DB (SQLite/SQLCipher)  │  SMS ingest (Dart parser)  │  Backup (file/Drive) │
+└──────────────────────────────┴──────────▲─────────────────┴────────────────────┘
+                                          │ MethodChannel / EventChannel
+                            ┌─────────────┴──────────────┐
+                            │ Android (Kotlin)            │
+                            │ SmsReceiver (RECEIVE_SMS)   │
+                            │ SmsInboxReader (READ_SMS)   │
+                            └─────────────────────────────┘
+```
+
+## 2. Rules of the codebase
+
+- **Money is an `int` of paise.** Never use `double` for amounts.
+- **The domain layer has no Flutter imports.** It is fully unit-testable.
+- **Balances are computed, not stored.** Derive them from transactions and settlements in SQL views, so they can't drift. Cache only if it gets slow.
+- **Every SMS-derived row keeps its raw SMS id + hash**, so we can re-parse after improving a parser, and dedupe.
+
+## 3. SMS flow
+
+1. **Kotlin `SmsReceiver`** gets an `SMS_RECEIVED` broadcast, filters by sender (bank-like IDs such as `XX-HDFCBK`), and hands the body to Dart. If the app isn't running, it stores the SMS in a small queue table, which the Dart side drains on next launch or via WorkManager.
+2. **Dart `SmsParser`** tries the per-bank templates, then the generic patterns, and produces a `ParsedSms` (amount, direction, account last-4, counterparty/VPA, ref no, balance, timestamp, confidence).
+3. **Dedupe** by `upi_ref`, or by (amount, account, ±2 min).
+4. **Rules engine** matches the counterparty/VPA/merchant against rules, filling in category, person, `for`, and `recover_from`.
+5. The result is a **draft transaction** in the **Review inbox** (or auto-confirmed if the rule is trusted). A notification offers quick actions.
+6. When the user edits a draft, they get an offer to **"Remember this"**, which creates or updates a rule.
+
+## 4. Folder layout (planned)
+
+```
+lib/
+  main.dart
+  app/            # router, theme, app shell
+  core/           # money, dates, result types, utils
+  data/
+    db/           # drift tables, daos, migrations
+    sms/          # channel, parser, templates/, dedupe
+    backup/
+  domain/
+    models/
+    usecases/
+    rules/
+  features/
+    home/ transactions/ people/ dues/ loans/ insights/ review/ settings/ onboarding/
+  ui/             # design system: tokens, components
+android/app/src/main/kotlin/.../sms/   # SmsReceiver.kt, SmsInboxReader.kt, SmsPlugin.kt
+test/
+  sms_fixtures/   # real (masked) SMS samples + expected parse results
+```
+
+## 5. Testing
+
+- **Parser golden tests:** every bank SMS sample in `test/sms_fixtures/*.yaml` must parse to its expected fields. Add a fixture every time a new SMS format shows up.
+- Unit tests for balances, the EMI schedule, settlements.
+- Widget tests for the key flows: add txn, settle dues.
