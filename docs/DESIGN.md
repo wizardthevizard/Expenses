@@ -37,10 +37,10 @@ Light, soft pastel bento with avatars front and centre, chat-bubble dues, rounde
 - Display + UI: *Bricolage Grotesque*
 
 ### D — "Mono" (black & white, smart-home panel)
-Based on a user-supplied reference: a dark smart-home AC control panel. Pure black ground with near-black rounded panels, hairline grey borders, soft inner highlights, a warm-grey gradient slider with a white pill knob, and white pill toggles. Monochrome only: no hue accent; emphasis comes from white versus grey.
+Based on a user-supplied reference: a dark smart-home AC control panel. Pure black ground with near-black rounded panels, hairline grey borders, soft inner highlights, white pill toggles, and B-style weekly bar charts in warm grey with today's bar in white (the reference's slider was dropped as unnecessary). Monochrome only: no hue accent; emphasis comes from white versus grey.
 - Ground `#000000` · Panel `#0B0B0B` · Tile `#0F0F0F` · Border `#222222` · Divider `#1C1C1C`
 - Text `#F4F4F2` · Secondary `#C8C8C4` · Muted `#8C8C89`
-- Warm grey (slider/toggle fill) `#6E6A64 → #3A3835` · Knob/primary button `#FFFFFF → #D9D9D6`
+- Warm grey (chart bars/toggle fill) `#6E6A64 → #2E2C2A` · Today/highlight bar `#FFFFFF → #CFCFCB` · Knob/primary button `#FFFFFF → #D9D9D6`
 - Radius: panels 30, cards 24, tiles 18, pills full
 - Font: *Barlow* (DIN-like numerals), weights 400/500/600
 - Since colour can't signal state, money in vs out is shown by sign (+/−) and weight (in = semibold), never by colour alone.
