@@ -14,7 +14,7 @@ kts = root / "android/app/build.gradle.kts"
 groovy = root / "android/app/build.gradle"
 
 SIGNING_KTS = '''
-val tabsKeyProps = java.util.Properties().apply {
+val tabsKeyProps = Properties().apply {
     val f = rootProject.file("key.properties")
     if (f.exists()) f.inputStream().use { load(it) }
 }
@@ -30,7 +30,9 @@ def patch_kts(p: pathlib.Path) -> None:
         s, n = re.subn(r"minSdk\s*=\s*\d+", "minSdk = 26", s)
     if n == 0:
         sys.exit("patch_android: could not find minSdk in " + str(p) + "\n" + s)
-    # Properties loader before the android block.
+    # Properties loader before the android block; the import must be first in the file
+    # (in the Kotlin DSL `java` means the java extension, so no fully qualified name).
+    s = "import java.util.Properties\n" + s
     s = s.replace("\nandroid {", SIGNING_KTS + "\nandroid {", 1)
     signing = '''
     signingConfigs {
