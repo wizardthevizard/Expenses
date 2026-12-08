@@ -23,6 +23,8 @@ const categoryIcons = <String, IconData>{
   'travel': Icons.flight_takeoff_outlined,
   'gift': Icons.card_giftcard_outlined,
   'bike': Icons.two_wheeler_outlined,
+  'car': Icons.directions_car_outlined,
+  'scooty': Icons.moped_outlined,
   'print': Icons.print_outlined,
   'subscriptions': Icons.subscriptions_outlined,
   'care': Icons.spa_outlined,

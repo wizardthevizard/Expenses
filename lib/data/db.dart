@@ -6,7 +6,7 @@ class AppDb {
   AppDb._();
   static final AppDb instance = AppDb._();
 
-  static const version = 3;
+  static const version = 4;
   Database? _db;
 
   Database get db {
@@ -45,6 +45,12 @@ class AppDb {
           }
           for (final c in v3Categories) {
             final exists = await db.query('categories', where: 'name = ?', whereArgs: [c[0]]);
+            if (exists.isEmpty) await db.insert('categories', {'name': c[0], 'kind': 'expense', 'icon': c[1]});
+          }
+        }
+        if (oldV < 4) {
+          for (final c in v4Categories) {
+            final exists = await db.query('categories', where: 'name = ? COLLATE NOCASE', whereArgs: [c[0]]);
             if (exists.isEmpty) await db.insert('categories', {'name': c[0], 'kind': 'expense', 'icon': c[1]});
           }
         }
@@ -187,6 +193,12 @@ class AppDb {
     ['Personal care', 'care'],
   ];
 
+  /// Version 4: vehicle categories.
+  static const v4Categories = [
+    ['Car', 'car'],
+    ['Scooty', 'scooty'],
+  ];
+
   static const expenseCategories = [
     ['Food', 'food'],
     ['Groceries', 'groceries'],
@@ -201,6 +213,8 @@ class AppDb {
     ['Travel', 'travel'],
     ['Gifts', 'gift'],
     ['Bike', 'bike'],
+    ['Car', 'car'],
+    ['Scooty', 'scooty'],
     ['Printing & photos', 'print'],
     ['Subscriptions', 'subscriptions'],
     ['Personal care', 'care'],
