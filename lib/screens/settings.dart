@@ -11,6 +11,7 @@ import '../sms/sms_ingest.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'categories.dart';
+import 'ignored_sms.dart';
 import 'recurring.dart';
 import 'person_edit.dart';
 import 'sms_setup.dart';
@@ -202,6 +203,12 @@ class SettingsScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 8),
                   RowsCard(children: [
+                    _Item(
+                      icon: Icons.block,
+                      title: 'Ignored SMS',
+                      value: 'Bring back a payment you ignored by mistake',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const IgnoredSmsScreen())),
+                    ),
                     _Item(
                       icon: Icons.history,
                       title: 'Re-scan last 90 days',

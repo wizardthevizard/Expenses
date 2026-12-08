@@ -80,7 +80,22 @@ class ReviewScreen extends StatelessWidget {
                         t: d.drafts[i],
                         data: d,
                         onConfirm: (cat) => _confirm(d.drafts[i], categoryId: cat),
-                        onIgnore: () => Repo.i.ignoreDraft(d.drafts[i]),
+                        onIgnore: () async {
+                          final t = d.drafts[i];
+                          await Repo.i.ignoreDraft(t);
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(SnackBar(
+                              content: Text('Ignored ${inr(t.amount)}'),
+                              duration: const Duration(seconds: 6),
+                              action: SnackBarAction(
+                                label: 'Undo',
+                                textColor: C.white,
+                                onPressed: () => SmsIngest.undoIgnore(t),
+                              ),
+                            ));
+                        },
                         onEdit: () => Navigator.of(context)
                             .push(MaterialPageRoute(builder: (_) => AddTxnScreen(existing: d.drafts[i]))),
                       ),

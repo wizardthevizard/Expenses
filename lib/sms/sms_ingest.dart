@@ -179,6 +179,33 @@ class SmsIngest {
     return (txn: txn, ruleId: ruleId);
   }
 
+  /// Brings back an SMS that was ignored in Review as a fresh draft.
+  static Future<bool> restoreIgnored(SmsRecord sms) async {
+    final p = SmsParser.parse(sms.sender, sms.body);
+    if (p == null || sms.id == null) return false;
+    await Repo.i.setSmsStatus(sms.id!, 'parsed');
+    final draft = await suggest(p, sms.receivedAt, sms.id!);
+    await Repo.i.addTxn(draft.txn.copyWith(status: 'draft'));
+    return true;
+  }
+
+  /// Undo for "Ignore" in Review: puts the same draft back.
+  static Future<void> undoIgnore(Txn t) async {
+    await Repo.i.addTxn(Txn.fromMap(t.toMap()..remove('id')));
+    if (t.smsId != null) await Repo.i.setSmsStatus(t.smsId!, 'parsed');
+  }
+
+  /// Ignored SMS that look like real payments (newest first), for restoring.
+  static Future<List<({SmsRecord sms, ParsedSms parsed})>> ignoredPayments() async {
+    final out = <({SmsRecord sms, ParsedSms parsed})>[];
+    for (final s in (await Repo.i.storedSms(status: 'ignored')).reversed) {
+      final p = SmsParser.parse(s.sender, s.body);
+      if (p != null) out.add((sms: s, parsed: p));
+      if (out.length >= 200) break;
+    }
+    return out;
+  }
+
   /// Saves what the user chose for a draft as a rule for next time.
   static Future<void> remember(Txn t, {bool autoConfirm = false}) async {
     final sms = await Repo.i.sms(t.smsId);
