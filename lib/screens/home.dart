@@ -13,6 +13,7 @@ import 'add_txn.dart';
 import 'loans.dart';
 import 'review.dart';
 import 'settings.dart';
+import 'balance.dart';
 import 'sms_setup.dart';
 import 'transactions.dart';
 
@@ -30,8 +31,9 @@ class _HomeData {
   final Map<int, Category> cats;
   final bool smsOn;
   final bool hide;
+  final int? balance;
   const _HomeData(this.monthSpend, this.budget, this.week, this.theyOwe, this.iOwe, this.drafts, this.nextEmi, this.hasLoans,
-      this.recent, this.people, this.cats, this.smsOn, this.hide);
+      this.recent, this.people, this.cats, this.smsOn, this.hide, this.balance);
 }
 
 Future<_HomeData> _load() async {
@@ -55,7 +57,7 @@ Future<_HomeData> _load() async {
     if (n != null && (next == null || n.due.isBefore(next))) next = n.due;
   }
   return _HomeData(spend, budget, week, they, i, drafts, next, loans.isNotEmpty, await r.recent(limit: 6),
-      await r.peopleById(), await r.categoriesById(), await r.getBool(SmsIngest.enabledKey) && await Native.hasSmsPermission(), await r.getBool('hide_amounts'));
+      await r.peopleById(), await r.categoriesById(), await r.getBool(SmsIngest.enabledKey) && await Native.hasSmsPermission(), await r.getBool('hide_amounts'), await r.currentBalance());
 }
 
 class HomeScreen extends StatelessWidget {
@@ -111,7 +113,29 @@ class HomeScreen extends StatelessWidget {
                       child: Text(m(d.monthSpend), style: T.display(60)),
                     ),
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 10),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(R.tile),
+                    onTap: () => editBalanceStart(context),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: C.field,
+                        borderRadius: BorderRadius.circular(R.tile),
+                        border: Border.all(color: const Color(0xFF262626)),
+                      ),
+                      child: Row(children: [
+                        const Icon(Icons.account_balance_wallet_outlined, size: 18, color: C.textSecondary),
+                        const SizedBox(width: 10),
+                        const Expanded(child: Text('Balance now', style: T.body)),
+                        Text(
+                          d.balance == null ? 'Set starting balance' : m(d.balance!),
+                          style: d.balance == null ? T.label : T.amountStrong.copyWith(fontSize: 17),
+                        ),
+                      ]),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   Row(children: [
                     Expanded(
                       child: Text(

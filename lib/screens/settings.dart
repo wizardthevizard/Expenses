@@ -10,6 +10,7 @@ import '../data/repo.dart';
 import '../sms/sms_ingest.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import 'balance.dart';
 import 'categories.dart';
 import 'ignored_sms.dart';
 import 'recurring.dart';
@@ -151,6 +152,12 @@ class SettingsScreen extends StatelessWidget {
                         final v = await _text(context, 'Your UPI ID', d.upi, hint: 'you@okaxis', type: TextInputType.emailAddress);
                         if (v != null) await Repo.i.setSetting('my_upi', v.trim().toLowerCase());
                       },
+                    ),
+                    _Item(
+                      icon: Icons.account_balance_wallet_outlined,
+                      title: 'Starting balance',
+                      value: 'The money you had on a day, to show your balance now',
+                      onTap: () => editBalanceStart(context),
                     ),
                     _Item(
                       icon: Icons.savings_outlined,

@@ -353,6 +353,42 @@ class Repo {
       .map(Txn.fromMap)
       .toList();
 
+  // ---------------------------------------------------------------- balance
+  static const balanceStartKey = 'balance_start';
+  static const balanceStartAtKey = 'balance_start_at';
+
+  /// Starting balance (paise) and the day it applies from, if set.
+  Future<({int amount, DateTime from})?> balanceStart() async {
+    final a = await getInt(balanceStartKey);
+    final t = await getInt(balanceStartAtKey);
+    if (a == null || t == null) return null;
+    return (amount: a, from: DateTime.fromMillisecondsSinceEpoch(t));
+  }
+
+  Future<void> setBalanceStart(int? amount, DateTime from) async {
+    if (amount == null) {
+      await setSetting(balanceStartKey, null);
+      await setSetting(balanceStartAtKey, null);
+      return;
+    }
+    await setSetting(balanceStartAtKey, '${DateTime(from.year, from.month, from.day).millisecondsSinceEpoch}');
+    await setSetting(balanceStartKey, '$amount');
+  }
+
+  /// Money you have now: the starting balance plus everything that came in,
+  /// minus everything that went out, from the start day on.
+  Future<int?> currentBalance() async {
+    final start = await balanceStart();
+    if (start == null) return null;
+    final rows = await _db.rawQuery('''
+      SELECT
+        COALESCE(SUM(CASE WHEN kind IN ('income','borrow','repay_in') THEN amount ELSE 0 END), 0) AS money_in,
+        COALESCE(SUM(CASE WHEN kind IN ('expense','lend','repay_out','emi') THEN amount ELSE 0 END), 0) AS money_out
+      FROM txns WHERE status = 'confirmed' AND at >= ?''', [start.from.millisecondsSinceEpoch]);
+    final r = rows.first;
+    return start.amount + ((r['money_in'] as int?) ?? 0) - ((r['money_out'] as int?) ?? 0);
+  }
+
   // ---------------------------------------------------------------- spending stats
   static const _spendKinds = "('expense','emi')";
 
