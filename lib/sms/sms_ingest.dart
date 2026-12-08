@@ -1,7 +1,10 @@
+import '../core/dates.dart';
+import '../core/money.dart';
 import '../data/models.dart';
 import '../data/native.dart';
 import '../data/repo.dart';
 import 'sms_parser.dart';
+import 'subscriptions.dart';
 
 /// Reads new SMS from the inbox and turns money SMS into draft transactions.
 class SmsIngest {
@@ -64,7 +67,13 @@ class SmsIngest {
     final smsId = await repo.insertSms(m.id, m.sender, m.body, m.at, 'parsed');
     if (smsId == null) return false;
 
-    final draft = await suggest(parsed, m.at, smsId);
+    var draft = await suggest(parsed, m.at, smsId);
+    // Subscription / AutoPay charges: logged straight away and listed under AutoPay.
+    if (draft.ruleId == null && parsed.isDebit && draft.txn.kind == TxnKind.expense &&
+        Subs.isSubscription(parsed.counterparty, m.body, knownKeys: await repo.mandateKeys())) {
+      draft = (txn: draft.txn.copyWith(status: 'confirmed', categoryId: await repo.subscriptionsCategoryId()), ruleId: null);
+      await trackAutoPay(parsed.counterparty ?? 'Subscription', parsed.amount, m.at);
+    }
     await repo.addTxn(draft.txn);
     if (draft.ruleId != null) await repo.bumpRule(draft.ruleId!);
     return true;
@@ -85,6 +94,34 @@ class SmsIngest {
       },
       next: mandate.action == 'upcoming' ? at.add(const Duration(days: 1)) : null,
     );
+  }
+
+  /// Adds or refreshes the AutoPay entry for a subscription charge.
+  static Future<void> trackAutoPay(String merchant, int amount, DateTime paidAt, {String how = 'paid'}) async {
+    await Repo.i.upsertMandate(
+      merchant: merchant,
+      amount: amount,
+      active: true,
+      note: 'AutoPay · $how ${inr(amount)} on ${paidAt.day}/${paidAt.month}/${paidAt.year % 100}',
+      next: addMonths(paidAt, 1),
+    );
+  }
+
+  /// Moves subscription charges still waiting in Review into AutoPay.
+  static Future<int> linkPendingSubscriptions() async {
+    final repo = Repo.i;
+    var n = 0;
+    final keys = await repo.mandateKeys();
+    final cat = await repo.subscriptionsCategoryId();
+    for (final t in await repo.drafts()) {
+      if (t.kind != TxnKind.expense || t.smsId == null) continue;
+      final sms = await repo.sms(t.smsId);
+      if (sms == null || !Subs.isSubscription(t.counterparty, sms.body, knownKeys: keys)) continue;
+      await repo.updateTxn(t.copyWith(status: 'confirmed', categoryId: t.categoryId ?? cat));
+      await trackAutoPay(t.counterparty ?? 'Subscription', t.amount, t.at);
+      n++;
+    }
+    return n;
   }
 
   /// One-time pass over SMS stored before AutoPay support existed.

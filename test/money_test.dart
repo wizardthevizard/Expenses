@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tabs/core/money.dart';
 import 'package:tabs/domain/emi.dart';
+import 'package:tabs/sms/subscriptions.dart';
 
 void main() {
   test('Indian grouping', () {
@@ -29,5 +30,13 @@ void main() {
     expect(s.length, 12);
     expect(s.last.balanceAfter, 0);
     expect(s.first.due, DateTime(2026, 2, 1));
+  });
+
+  test('subscription names', () {
+    expect(Subs.displayName('SPOTIFY INDIA PVT LTD'), 'Spotify');
+    expect(Subs.key('Spotify India'), 'spotify');
+    expect(Subs.isSubscription('SPOTIFY INDIA PVT LTD', 'Rs.299 debited from HDFC A/c XX5137'), isTrue);
+    expect(Subs.isSubscription('RAHUL K', 'Sent Rs.250 to RAHUL K'), isFalse);
+    expect(Subs.isSubscription('NETFLIX', 'Rs.649 debited for UPI AutoPay'), isTrue);
   });
 }

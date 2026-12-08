@@ -58,7 +58,8 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
     if (onboarded) {
       unawaited(SmsIngest.reparseStoredMandates()
           .then((_) => Repo.i.pruneIgnoredSms())
-          .then((_) => SmsIngest.scan()));
+          .then((_) => SmsIngest.scan())
+          .then((_) => SmsIngest.linkPendingSubscriptions()));
       unawaited(RecurringRunner.run());
       unawaited(ReminderSync.sync());
       if (await Native.launchedForReview()) {

@@ -11,6 +11,7 @@ import '../core/money.dart';
 import '../data/models.dart';
 import '../data/repo.dart';
 import '../sms/sms_ingest.dart';
+import '../sms/subscriptions.dart';
 import '../ui/pickers.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
@@ -544,6 +545,30 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
           }
         },
         onClear: _recoverId == null ? null : () => setState(() => _recoverId = null),
+      ));
+      gap();
+    }
+
+    if (_kind == TxnKind.expense && widget.existing != null) {
+      out.add(PillButton(
+        label: 'Add to AutoPay (repeats monthly)',
+        primary: false,
+        icon: Icons.event_repeat,
+        height: 44,
+        onTap: () async {
+          final e = widget.existing!;
+          final name = (e.counterparty ?? _note.text).trim();
+          if (name.isEmpty) {
+            toast(context, 'Add a note with the service name first');
+            return;
+          }
+          final amount = evalExpression(_amount.text) ?? parsePaise(_amount.text) ?? e.amount;
+          await SmsIngest.trackAutoPay(name, amount, _at, how: 'paid');
+          final cat = await Repo.i.subscriptionsCategoryId();
+          if (!mounted) return;
+          setState(() => _categoryId = _categoryId ?? cat);
+          toast(context, '${Subs.displayName(name)} added to AutoPay. Save to keep the category.');
+        },
       ));
       gap();
     }

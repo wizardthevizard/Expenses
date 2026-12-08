@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:sqflite/sqflite.dart';
 
 import '../core/dates.dart';
+import '../sms/subscriptions.dart';
 import 'db.dart';
 import 'models.dart';
 
@@ -559,10 +560,11 @@ class Repo {
 
   /// Creates or updates an AutoPay mandate seen in SMS (tracked only, never auto-logged).
   Future<void> upsertMandate({required String merchant, int? amount, required bool active, required String note, DateTime? next}) async {
-    final rows = await _db.query('recurring', where: 'track_only = 1 AND lower(name) = ?', whereArgs: [merchant.toLowerCase()]);
+    final k = Subs.key(merchant);
+    final rows = (await _db.query('recurring', where: 'track_only = 1')).where((r) => Subs.key(r['name'] as String) == k).toList();
     if (rows.isEmpty) {
       await _db.insert('recurring', {
-        'name': merchant,
+        'name': Subs.displayName(merchant),
         'kind': 'expense',
         'amount': amount ?? 0,
         'every': 'monthly',
@@ -585,6 +587,15 @@ class Repo {
           whereArgs: [rows.first['id']]);
     }
     _changed();
+  }
+
+  /// Merchant keys of AutoPay entries already known.
+  Future<Set<String>> mandateKeys() async =>
+      (await _db.query('recurring', columns: ['name'], where: 'track_only = 1')).map((r) => Subs.key(r['name'] as String)).toSet();
+
+  Future<int?> subscriptionsCategoryId() async {
+    final r = await _db.query('categories', columns: ['id'], where: "icon = 'subscriptions'", limit: 1);
+    return r.isEmpty ? null : r.first['id'] as int;
   }
 
   Future<void> deleteRecurring(int id) async {
