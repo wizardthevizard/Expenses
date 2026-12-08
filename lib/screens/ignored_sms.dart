@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/dates.dart';
 import '../core/money.dart';
 import '../data/models.dart';
+import '../data/repo.dart';
 import '../sms/sms_ingest.dart';
 import '../sms/sms_parser.dart';
 import '../ui/tokens.dart';
@@ -18,7 +19,17 @@ class IgnoredSmsScreen extends StatelessWidget {
       backgroundColor: C.ground,
       body: SafeArea(
         child: Column(children: [
-          const ScreenHeader('Ignored SMS'),
+          ScreenHeader('Ignored SMS', actions: [
+            TextButton(
+              onPressed: () async {
+                final ok = await confirm(context, 'Clear the list?',
+                    "These payments won't come back to Review. Tabs still remembers them so they aren't imported again.",
+                    yes: 'Clear');
+                if (ok) await Repo.i.dismissIgnoredSms();
+              },
+              child: const Text('Clear', style: TextStyle(color: C.text, fontWeight: FontWeight.w600)),
+            ),
+          ]),
           Expanded(
             child: Live<List<({SmsRecord sms, ParsedSms parsed})>>(
               load: SmsIngest.ignoredPayments,
@@ -28,7 +39,7 @@ class IgnoredSmsScreen extends StatelessWidget {
                   const Padding(
                     padding: EdgeInsets.fromLTRB(4, 0, 4, 12),
                     child: Text(
-                        'Bank SMS you ignored in Review, or that matched an existing entry. Restore one to send it back to Review.',
+                        'Bank SMS you ignored in the last 30 days, or that matched an existing entry. Restore one to send it back to Review. Older ones clear themselves.',
                         style: T.label),
                   ),
                   if (items.isEmpty)

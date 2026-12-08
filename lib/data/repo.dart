@@ -600,6 +600,20 @@ class Repo {
       .map(SmsRecord.fromMap)
       .toList();
 
+  /// Housekeeping: hides ignored SMS older than [days] from the Ignored list and
+  /// drops their text. The row stays so the same SMS is never imported twice.
+  Future<int> pruneIgnoredSms({int days = 30}) async {
+    final cutoff = DateTime.now().subtract(Duration(days: days)).millisecondsSinceEpoch;
+    return _db.update('sms', {'status': 'dismissed', 'body': ''},
+        where: "status IN ('ignored', 'mandate') AND received_at < ?", whereArgs: [cutoff]);
+  }
+
+  /// "Clear list" on the Ignored SMS screen.
+  Future<void> dismissIgnoredSms() async {
+    await _db.update('sms', {'status': 'dismissed', 'body': ''}, where: "status = 'ignored'");
+    _changed();
+  }
+
   Future<void> setSmsStatus(int id, String status) async =>
       _db.update('sms', {'status': status}, where: 'id = ?', whereArgs: [id]);
 
