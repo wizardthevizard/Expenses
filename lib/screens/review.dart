@@ -109,8 +109,13 @@ class _DraftCard extends StatelessWidget {
     final acc = data.accounts[t.accountId];
     final kindName = TxnKind.label(t.kind);
     final quick = data.quick.where((c) => c.kind == (out ? 'expense' : 'income')).take(out ? 6 : 4).toList();
-    return Panel(
-      radius: R.card,
+    return Material(
+      color: C.panel,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(R.card), side: const BorderSide(color: C.border)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onEdit,
+        child: Padding(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(children: [
@@ -146,11 +151,13 @@ class _DraftCard extends StatelessWidget {
         Row(children: [
           Expanded(child: PillButton(label: 'Ignore', primary: false, height: 44, onTap: onIgnore)),
           const SizedBox(width: 8),
-          Expanded(child: PillButton(label: 'Edit', primary: false, height: 44, onTap: onEdit)),
-          const SizedBox(width: 8),
           Expanded(child: PillButton(label: 'Confirm', height: 44, onTap: () => onConfirm(null))),
         ]),
+        const SizedBox(height: 6),
+        const Center(child: Text('Tap the payment to change details', style: T.small)),
       ]),
+        ),
+      ),
     );
   }
 }

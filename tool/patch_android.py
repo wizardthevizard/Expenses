@@ -63,6 +63,8 @@ def patch_kts(p: pathlib.Path) -> None:
     )
     if n == 0:
         sys.exit("patch_android: could not find debug signingConfig\n" + s)
+    # Fingerprint / face unlock (BiometricPrompt).
+    s = s.rstrip() + '\n\ndependencies {\n    implementation("androidx.biometric:biometric:1.1.0")\n}\n'
     p.write_text(s)
     print("patched", p)
 

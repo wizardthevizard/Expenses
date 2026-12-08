@@ -33,8 +33,9 @@ class Person {
   final String name;
   final String? photoPath;
   final String? relation;
-  final String? phone;
+  final String? phone; // comma-separated when several
   final List<String> upiIds;
+  final List<String> aliases; // other names seen in bank SMS, lower-case
   final bool isMe;
   final bool isHousehold;
 
@@ -48,10 +49,40 @@ class Person {
     this.relation,
     this.phone,
     this.upiIds = const [],
+    this.aliases = const [],
     this.isMe = false,
     this.isHousehold = false,
     this.recoverFromId,
   });
+
+  /// All phone numbers, digits only.
+  List<String> get phones => (phone ?? '')
+      .split(',')
+      .map((x) => x.replaceAll(RegExp(r'[^0-9+]'), ''))
+      .where((x) => x.replaceAll('+', '').length >= 7)
+      .toList();
+
+  /// True if [counterparty] (a name or UPI ID from an SMS) belongs to this person.
+  bool matches(String? counterparty, String? vpa) {
+    final v = vpa?.toLowerCase();
+    if (v != null && upiIds.contains(v)) return true;
+    if (v != null) {
+      final local = v.split('@').first.replaceAll(RegExp(r'[^0-9]'), '');
+      if (local.length >= 10) {
+        for (final ph in phones) {
+          final d = ph.replaceAll(RegExp(r'[^0-9]'), '');
+          if (d.length >= 10 && local.endsWith(d.substring(d.length - 10))) return true;
+        }
+      }
+    }
+    final c = counterparty?.toLowerCase().trim();
+    if (c == null || c.isEmpty) return false;
+    if (c == name.toLowerCase()) return true;
+    for (final a in aliases) {
+      if (a.isNotEmpty && (c == a || c.startsWith('$a ') || c.contains(a))) return true;
+    }
+    return false;
+  }
 
   String get initials {
     final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
@@ -71,6 +102,11 @@ class Person {
             .map((s) => s.trim().toLowerCase())
             .where((s) => s.isNotEmpty)
             .toList(),
+        aliases: ((m['aliases'] as String?) ?? '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .where((s) => s.isNotEmpty)
+            .toList(),
         isMe: (m['is_me'] as int? ?? 0) == 1,
         isHousehold: (m['is_household'] as int? ?? 0) == 1,
         recoverFromId: m['recover_from_id'] as int?,
@@ -83,6 +119,7 @@ class Person {
         'relation': relation,
         'phone': phone,
         'upi_ids': upiIds.join(','),
+        'aliases': aliases.join(','),
         'is_me': isMe ? 1 : 0,
         'is_household': isHousehold ? 1 : 0,
         'recover_from_id': recoverFromId,
@@ -94,6 +131,7 @@ class Person {
     String? relation,
     String? phone,
     List<String>? upiIds,
+    List<String>? aliases,
     int? recoverFromId,
     bool clearRecoverFrom = false,
     bool clearPhoto = false,
@@ -105,6 +143,7 @@ class Person {
         relation: relation ?? this.relation,
         phone: phone ?? this.phone,
         upiIds: upiIds ?? this.upiIds,
+        aliases: aliases ?? this.aliases,
         isMe: isMe,
         isHousehold: isHousehold,
         recoverFromId: clearRecoverFrom ? null : (recoverFromId ?? this.recoverFromId),
@@ -175,6 +214,7 @@ class Txn {
   final DateTime? dueDate; // for lend / borrow
   final String? receiptPath;
   final List<String> tags;
+  final int? splitOf; // parent entry when this is one part of a split payment
 
   const Txn({
     this.id,
@@ -196,6 +236,7 @@ class Txn {
     this.dueDate,
     this.receiptPath,
     this.tags = const [],
+    this.splitOf,
   });
 
   bool get isDraft => status == 'draft';
@@ -223,6 +264,7 @@ class Txn {
         dueDate: m['due_date'] == null ? null : DateTime.fromMillisecondsSinceEpoch(m['due_date'] as int),
         receiptPath: m['receipt_path'] as String?,
         tags: parseTags(m['tags'] as String?),
+        splitOf: m['split_of'] as int?,
       );
 
   Map<String, Object?> toMap() => {
@@ -246,6 +288,7 @@ class Txn {
         'receipt_path': receiptPath,
         // Stored as ",a,b," so LIKE '%,a,%' finds a tag exactly.
         'tags': tags.isEmpty ? null : ',${tags.join(',')},',
+        'split_of': splitOf,
       };
 
   Txn copyWith({
@@ -290,6 +333,7 @@ class Txn {
         dueDate: clearDue ? null : (dueDate ?? this.dueDate),
         receiptPath: receiptPath,
         tags: tags,
+        splitOf: splitOf,
       );
 }
 
@@ -492,6 +536,8 @@ class Recurring {
   final DateTime nextAt;
   final bool autoAdd; // true: saved directly; false: lands in Review
   final bool active;
+  final bool trackOnly; // AutoPay mandate seen in SMS: its debits arrive by SMS, never auto-create entries
+  final String? statusNote;
 
   const Recurring({
     this.id,
@@ -506,6 +552,8 @@ class Recurring {
     required this.nextAt,
     this.autoAdd = false,
     this.active = true,
+    this.trackOnly = false,
+    this.statusNote,
   });
 
   factory Recurring.fromMap(Map<String, Object?> m) => Recurring(
@@ -521,6 +569,8 @@ class Recurring {
         nextAt: DateTime.fromMillisecondsSinceEpoch(m['next_at'] as int),
         autoAdd: (m['auto_add'] as int? ?? 0) == 1,
         active: (m['active'] as int? ?? 1) == 1,
+        trackOnly: (m['track_only'] as int? ?? 0) == 1,
+        statusNote: m['status_note'] as String?,
       );
 
   Map<String, Object?> toMap() => {
@@ -536,6 +586,8 @@ class Recurring {
         'next_at': nextAt.millisecondsSinceEpoch,
         'auto_add': autoAdd ? 1 : 0,
         'active': active ? 1 : 0,
+        'track_only': trackOnly ? 1 : 0,
+        'status_note': statusNote,
       };
 
   static String everyLabel(String e) => switch (e) { 'weekly' => 'Every week', 'yearly' => 'Every year', _ => 'Every month' };

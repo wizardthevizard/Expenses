@@ -26,6 +26,7 @@ class _PersonEditScreenState extends State<PersonEditScreen> {
   late final TextEditingController _relation;
   late final TextEditingController _phone;
   late final TextEditingController _upi;
+  late final TextEditingController _aliases;
   String? _photo;
   int? _recoverFrom;
   Person? _recoverPerson;
@@ -38,6 +39,7 @@ class _PersonEditScreenState extends State<PersonEditScreen> {
     _relation = TextEditingController(text: x?.relation ?? '');
     _phone = TextEditingController(text: x?.phone ?? '');
     _upi = TextEditingController(text: x?.upiIds.join(', ') ?? '');
+    _aliases = TextEditingController(text: x?.aliases.map((a) => a.toUpperCase()).join(', ') ?? '');
     _photo = x?.photoPath;
     _recoverFrom = x?.recoverFromId;
     if (_recoverFrom != null) {
@@ -53,6 +55,7 @@ class _PersonEditScreenState extends State<PersonEditScreen> {
     _relation.dispose();
     _phone.dispose();
     _upi.dispose();
+    _aliases.dispose();
     super.dispose();
   }
 
@@ -80,8 +83,11 @@ class _PersonEditScreenState extends State<PersonEditScreen> {
       name: name,
       photoPath: _photo,
       relation: _relation.text.trim().isEmpty ? null : _relation.text.trim(),
-      phone: _phone.text.trim().isEmpty ? null : _phone.text.trim(),
+      phone: _phone.text.trim().isEmpty
+          ? null
+          : _phone.text.split(RegExp(r'[,;/]')).map((x) => x.trim()).where((x) => x.isNotEmpty).join(', '),
       upiIds: upis,
+      aliases: _aliases.text.split(',').map((a) => a.trim().toLowerCase()).where((a) => a.length >= 2).toList(),
       isMe: base?.isMe ?? false,
       isHousehold: base?.isHousehold ?? false,
       recoverFromId: _recoverFrom == base?.id ? null : _recoverFrom,
@@ -129,7 +135,10 @@ class _PersonEditScreenState extends State<PersonEditScreen> {
                       if (c == null) return;
                       setState(() {
                         if (c['name']!.isNotEmpty) _name.text = c['name']!;
-                        if (c['phone']!.isNotEmpty) _phone.text = c['phone']!.replaceAll(RegExp(r'[^0-9+]'), '');
+                        final ph = c['phone']!.replaceAll(RegExp(r'[^0-9+]'), '');
+                        if (ph.isNotEmpty && !_phone.text.contains(ph)) {
+                          _phone.text = _phone.text.trim().isEmpty ? ph : '${_phone.text.trim()}, $ph';
+                        }
                       });
                     },
                     icon: const Icon(Icons.contacts_outlined, color: C.text, size: 18),
@@ -147,7 +156,11 @@ class _PersonEditScreenState extends State<PersonEditScreen> {
                 const SizedBox(height: 10),
                 TextField(controller: _relation, style: T.body, textCapitalization: TextCapitalization.words, decoration: fieldDecoration('Relation', hint: 'Dad, Brother, Friend…')),
                 const SizedBox(height: 10),
-                TextField(controller: _phone, style: T.body, keyboardType: TextInputType.phone, decoration: fieldDecoration('Phone (for WhatsApp reminders)', hint: '98xxxxxxxx')),
+                TextField(controller: _phone, style: T.body, keyboardType: TextInputType.phone, decoration: fieldDecoration('Phone numbers', hint: '98xxxxxxxx, 70xxxxxxxx')),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(4, 6, 4, 0),
+                  child: Text('Separate several with commas. The first one is used for WhatsApp reminders.', style: T.small),
+                ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: _upi,
@@ -158,6 +171,19 @@ class _PersonEditScreenState extends State<PersonEditScreen> {
                 const Padding(
                   padding: EdgeInsets.fromLTRB(4, 6, 4, 0),
                   child: Text('Payments to or from these UPI IDs are matched to this person automatically.', style: T.small),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _aliases,
+                  style: T.body,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: fieldDecoration('Also shows up in bank SMS as', hint: 'RAHUL K, RAHUL KUMAR'),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(4, 6, 4, 0),
+                  child: Text(
+                      'Names their bank accounts show in your SMS. Any of these, their UPI IDs or a UPI ID made from their phone number matches them.',
+                      style: T.small),
                 ),
                 if (widget.person?.isMe != true) ...[
                   const SizedBox(height: 20),

@@ -14,6 +14,7 @@ import '../sms/sms_ingest.dart';
 import '../ui/pickers.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import 'categories.dart';
 
 /// Add, edit, or review (SMS draft) a transaction.
 class AddTxnScreen extends StatefulWidget {
@@ -46,6 +47,7 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
   bool _autoConfirm = false;
   bool _saving = false;
   final List<_Part> _parts = [];
+  Txn? _parent; // set when this entry is one part of a split payment
 
   List<Category> _cats = [];
   Map<int, Person> _people = {};
@@ -95,6 +97,8 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
     final loans = await r.loans();
     final bal = await r.balances();
     final sms = await r.sms(widget.existing?.smsId);
+    final existingParts = widget.existing?.id == null ? <Txn>[] : await r.splitParts(widget.existing!.id!);
+    final parent = widget.existing?.splitOf == null ? null : await r.txn(widget.existing!.splitOf!);
     if (!mounted) return;
     setState(() {
       _cats = cats;
@@ -103,8 +107,21 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
       _loans = loans.where((l) => !l.closed || l.id == _loanId).toList();
       _balances = bal;
       _sms = sms;
+      for (final x in existingParts) {
+        final part = _Part()
+          ..forId = x.forPersonId
+          ..recoverId = x.recoverFromId
+          ..categoryId = x.categoryId;
+        part.amount.text = (x.amount / 100).toStringAsFixed(x.amount % 100 == 0 ? 0 : 2);
+        _parts.add(part);
+      }
+      if (existingParts.isNotEmpty) {
+        final total = (widget.existing?.amount ?? 0) + existingParts.fold<int>(0, (a, x) => a + x.amount);
+        _amount.text = (total / 100).toStringAsFixed(total % 100 == 0 ? 0 : 2);
+      }
       _accountId ??= accounts.isNotEmpty ? accounts.first.id : null;
       _ready = true;
+      _parent = parent;
     });
   }
 
@@ -215,32 +232,27 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
           source: base?.source ?? 'manual',
         ),
     ];
-    if (t.amount > 0) {
-      if (base?.id == null) {
-        await Repo.i.addTxn(t);
-      } else {
-        await Repo.i.updateTxn(t);
-      }
-      for (final p in partTxns) {
-        await Repo.i.addTxn(p);
-      }
-    } else {
-      // The whole amount went into parts: the first part takes this entry's place.
-      final first = partTxns.first.copyWith(id: base?.id);
-      final firstFull = Txn(
-        id: first.id, kind: first.kind, amount: first.amount, at: first.at, accountId: first.accountId,
-        categoryId: first.categoryId, counterparty: first.counterparty, forPersonId: first.forPersonId,
-        recoverFromId: first.recoverFromId, note: first.note, source: first.source, smsId: base?.smsId, ref: base?.ref,
+    // The entry itself keeps whatever isn't in a part. If everything went into
+    // parts, the first part becomes the entry itself and the rest hang off it.
+    var main = t;
+    var children = partTxns;
+    if (t.amount <= 0 && partTxns.isNotEmpty) {
+      final f = partTxns.first;
+      main = Txn(
+        id: base?.id, kind: f.kind, amount: f.amount, at: f.at, accountId: f.accountId, categoryId: f.categoryId,
+        counterparty: f.counterparty, forPersonId: f.forPersonId, recoverFromId: f.recoverFromId, note: note,
+        source: base?.source ?? 'manual', smsId: base?.smsId, ref: base?.ref, receiptPath: _receipt, tags: t.tags,
       );
-      if (base?.id == null) {
-        await Repo.i.addTxn(firstFull);
-      } else {
-        await Repo.i.updateTxn(firstFull);
-      }
-      for (final p in partTxns.skip(1)) {
-        await Repo.i.addTxn(p);
-      }
+      children = partTxns.skip(1).toList();
     }
+    int parentId;
+    if (base?.id == null) {
+      parentId = await Repo.i.addTxn(main);
+    } else {
+      await Repo.i.updateTxn(main);
+      parentId = base!.id!;
+    }
+    if (_kind == TxnKind.expense) await Repo.i.replaceSplitParts(parentId, children);
     if (_isDraft && _remember) await SmsIngest.remember(t, autoConfirm: _autoConfirm);
     if (!mounted) return;
     HapticFeedback.lightImpact();
@@ -282,6 +294,24 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
                     children: [
+                      if (_parent != null) ...[
+                        Panel(
+                          radius: R.tile,
+                          color: C.tile,
+                          padding: const EdgeInsets.all(14),
+                          child: Row(children: [
+                            const Icon(Icons.call_split, color: C.textSecondary, size: 20),
+                            const SizedBox(width: 10),
+                            const Expanded(child: Text('This is one part of a split payment.', style: T.label)),
+                            TextButton(
+                              onPressed: () => Navigator.of(context).pushReplacement(
+                                  MaterialPageRoute(builder: (_) => AddTxnScreen(existing: _parent))),
+                              child: const Text('Open full payment', style: TextStyle(color: C.text, fontWeight: FontWeight.w600)),
+                            ),
+                          ]),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
                       if (_sms != null) ...[
                         Panel(
                           radius: R.tile,
@@ -347,7 +377,8 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
                         controller: _note,
                         style: T.body,
                         textCapitalization: TextCapitalization.sentences,
-                        decoration: fieldDecoration('Note', hint: 'e.g. Snacks, DMart groceries'),
+                        decoration: fieldDecoration(_isOtherCategory ? 'What was it?' : 'Note',
+                            hint: _isOtherCategory ? 'Photo prints, xerox, repair…' : 'e.g. Snacks, DMart groceries'),
                       ),
                       const SizedBox(height: 10),
                       TextField(
@@ -437,7 +468,31 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
         icon: (id) => iconFor(list.firstWhere((c) => c.id == id).icon),
         onSelected: (id) => setState(() => _categoryId = _categoryId == id ? null : id),
       ));
-      out.add(const SizedBox(height: 16));
+      out.add(Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () async {
+            final before = _cats.map((c) => c.id).toSet();
+            await editCategory(context, null, null, kind: _kind == TxnKind.income ? 'income' : 'expense');
+            final cats = await Repo.i.categories();
+            final added = cats.where((c) => !before.contains(c.id)).toList();
+            if (!mounted) return;
+            setState(() {
+              _cats = cats;
+              if (added.isNotEmpty) _categoryId = added.last.id;
+            });
+          },
+          icon: const Icon(Icons.add, size: 18, color: C.text),
+          label: const Text('New category', style: TextStyle(color: C.text, fontFamily: T.family)),
+        ),
+      ));
+      if (_isOtherCategory) {
+        out.add(const Padding(
+          padding: EdgeInsets.fromLTRB(4, 0, 4, 6),
+          child: Text('Say what it was in the note below (e.g. photo prints, xerox).', style: T.small),
+        ));
+      }
+      out.add(const SizedBox(height: 8));
     }
 
     if (TxnKind.needsPerson(_kind)) {
@@ -687,7 +742,9 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
                     x.recoverId = null;
                   } else {
                     x.forId = id;
-                    x.recoverId = p?.recoverFromId;
+                    // Splitting with someone usually means they owe you their part
+                    // (or whoever their recover rule points to, e.g. Dad).
+                    x.recoverId = p?.recoverFromId ?? (p?.isHousehold == true ? null : id);
                   }
                 });
               },
@@ -711,16 +768,29 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
             ),
           ),
         ]),
-        if (x.recoverId != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 6, left: 4),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text('Recover from ${_people[x.recoverId]?.name ?? '?'}', style: T.small.copyWith(color: C.textSecondary)),
-            ),
-          ),
+        PickerField(
+          label: 'Owed back by',
+          value: _people[x.recoverId]?.name ?? 'Nobody',
+          onTap: () async {
+            final id = await pickPerson(context, title: 'Who pays this part back?', includeHousehold: false);
+            if (id == null) return;
+            final people = await Repo.i.peopleById();
+            setState(() {
+              _people = people;
+              x.recoverId = id;
+            });
+          },
+          onClear: x.recoverId == null ? null : () => setState(() => x.recoverId = null),
+        ),
       ]),
     );
+  }
+
+  bool get _isOtherCategory {
+    for (final c in _cats) {
+      if (c.id == _categoryId) return c.icon == 'other';
+    }
+    return false;
   }
 
   Person? _me() {

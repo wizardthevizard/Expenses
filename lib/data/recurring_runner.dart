@@ -21,7 +21,7 @@ class RecurringRunner {
     try {
       final now = DateTime.now();
       for (final r in await Repo.i.recurring()) {
-        if (!r.active || r.nextAt.isAfter(now)) continue;
+        if (!r.active || r.trackOnly || r.nextAt.isAfter(now)) continue;
         var next = r.nextAt;
         var guard = 0;
         while (!next.isAfter(now) && guard < 24) {

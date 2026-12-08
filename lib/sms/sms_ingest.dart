@@ -45,6 +45,12 @@ class SmsIngest {
     final repo = Repo.i;
     final parsed = SmsParser.parse(m.sender, m.body);
     if (parsed == null) {
+      final mandate = SmsParser.parseMandate(m.sender, m.body);
+      if (mandate != null) {
+        await repo.insertSms(m.id, m.sender, m.body, m.at, 'mandate');
+        await _applyMandate(mandate, m.at);
+        return false;
+      }
       // Remember only bank-looking messages so we don't keep re-parsing them.
       if (SmsParser.isBusinessSender(m.sender) && SmsParser.bankFor(m.sender, m.body) != null) {
         await repo.insertSms(m.id, m.sender, m.body, m.at, 'ignored');
@@ -62,6 +68,36 @@ class SmsIngest {
     await repo.addTxn(draft.txn);
     if (draft.ruleId != null) await repo.bumpRule(draft.ruleId!);
     return true;
+  }
+
+  static Future<void> _applyMandate(ParsedMandate mandate, DateTime at) async {
+    final when = '${at.day}/${at.month}/${at.year % 100}';
+    await Repo.i.upsertMandate(
+      merchant: mandate.merchant,
+      amount: mandate.amount,
+      active: mandate.action != 'cancelled' && mandate.action != 'paused',
+      note: switch (mandate.action) {
+        'cancelled' => 'AutoPay cancelled on $when',
+        'paused' => 'AutoPay paused on $when',
+        'upcoming' => 'AutoPay · debit notice on $when',
+        'resumed' => 'AutoPay resumed on $when',
+        _ => 'AutoPay set up on $when',
+      },
+      next: mandate.action == 'upcoming' ? at.add(const Duration(days: 1)) : null,
+    );
+  }
+
+  /// One-time pass over SMS stored before AutoPay support existed.
+  static Future<void> reparseStoredMandates() async {
+    const key = 'mandates_v3_done';
+    if (await Repo.i.getBool(key)) return;
+    for (final sms in await Repo.i.storedSms(status: 'ignored')) {
+      final m = SmsParser.parseMandate(sms.sender, sms.body);
+      if (m == null) continue;
+      await Repo.i.setSmsStatus(sms.id!, 'mandate');
+      await _applyMandate(m, sms.receivedAt);
+    }
+    await Repo.i.setBool(key, true);
   }
 
   /// Builds a draft transaction, filling in what rules, loans and saved UPI
@@ -88,9 +124,10 @@ class SmsIngest {
       if (rule.autoConfirm) status = 'confirmed';
     }
 
-    // A known person's UPI ID: money in from them is probably a repayment.
-    if (personId == null && p.vpa != null) {
-      final person = await repo.personByUpi(p.vpa!);
+    // A known person (UPI ID, phone-number UPI ID or a name they go by):
+    // money in from them is probably a repayment.
+    if (personId == null) {
+      final person = await repo.personMatching(p.counterparty, p.vpa);
       if (person != null) {
         personId = person.id;
         final bal = (await repo.balances())[person.id];

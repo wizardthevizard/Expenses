@@ -100,6 +100,31 @@ void main() {
     }
   });
 
+  test('first digits mask (some HDFC SMS)', () {
+    final p = SmsParser.parse('VM-HDFCBK', 'Rs.120.00 debited from A/c 5010XXXXXXXX on 05-12-26 to VPA chaiwala@ybl. UPI Ref No 412345678920');
+    expect(p, isNotNull);
+    expect(p!.last4, '5010');
+  });
+
+  group('AutoPay mandates', () {
+    final m = <List<String>>[
+      ['VM-HDFCBK', 'Your UPI AutoPay mandate for NETFLIX of Rs.649.00 has been successfully created on HDFC Bank A/c XX1234.', 'NETFLIX', 'created', '64900'],
+      ['AD-ICICIB', 'UPI-Mandate for Rs 199.00 is successfully created towards Spotify India from A/c XX1234 -ICICI', 'Spotify India', 'created', '19900'],
+      ['VM-SBIUPI', 'Your UPI AutoPay for JioHotstar of Rs 149 has been revoked. -SBI', 'JioHotstar', 'cancelled', '14900'],
+      ['VM-HDFCBK', 'Rs.649.00 will be debited from your A/c XX1234 on 10-12-26 towards NETFLIX for UPI AutoPay. -HDFC', 'NETFLIX', 'upcoming', '64900'],
+    ];
+    for (final c in m) {
+      test(c[2] + ' ' + c[3], () {
+        expect(SmsParser.parse(c[0], c[1]), isNull, reason: 'not a completed payment');
+        final x = SmsParser.parseMandate(c[0], c[1]);
+        expect(x, isNotNull);
+        expect(x!.merchant, c[2]);
+        expect(x.action, c[3]);
+        expect(x.amount, int.parse(c[4]));
+      });
+    }
+  });
+
   test('sender header normalisation', () {
     expect(SmsParser.header('VM-HDFCBK-S'), 'HDFCBK');
     expect(SmsParser.header('JD-SBIUPI'), 'SBIUPI');

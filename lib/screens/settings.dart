@@ -218,7 +218,7 @@ class SettingsScreen extends StatelessWidget {
                       _Item(
                         icon: a.type == 'cash' ? Icons.payments_outlined : Icons.account_balance_outlined,
                         title: a.name,
-                        value: a.last4 == null ? a.type : 'Ending ${a.last4}',
+                        value: a.last4 == null ? a.type : 'Digits ${a.last4!.replaceAll(',', ' · ')}',
                         onTap: () => _editAccount(context, a),
                       ),
                     _Item(icon: Icons.add, title: 'Add account', value: 'Bank, card or wallet', onTap: () => _editAccount(context, null)),
@@ -332,7 +332,7 @@ class SettingsScreen extends StatelessWidget {
     final name = TextEditingController(text: a?.name ?? '');
     final last4 = TextEditingController(text: a?.last4 ?? '');
     var type = a?.type ?? 'bank';
-    final saved = await showModalBottomSheet<bool>(
+    final saved = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       builder: (c) => StatefulBuilder(
@@ -353,10 +353,23 @@ class SettingsScreen extends StatelessWidget {
             TextField(
               controller: last4,
               style: T.body,
-              keyboardType: TextInputType.number,
-              maxLength: 4,
-              decoration: fieldDecoration('Last 4 digits (matches SMS)'),
+              keyboardType: TextInputType.text,
+              decoration: fieldDecoration('Account digits seen in SMS', hint: '1234, 5010'),
             ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(4, 6, 4, 8),
+              child: Text('Some bank SMS show the first 4 digits, others the last 4. Add both, separated by commas.', style: T.small),
+            ),
+            if (a != null && a.type != 'cash') ...[
+              PillButton(
+                label: 'Merge into another account',
+                primary: false,
+                height: 44,
+                icon: Icons.merge_type,
+                onTap: () => Navigator.pop(c, 'merge'),
+              ),
+              const SizedBox(height: 8),
+            ],
             const SizedBox(height: 6),
             Row(children: [
               if (a != null && a.type != 'cash') ...[
@@ -366,24 +379,57 @@ class SettingsScreen extends StatelessWidget {
                     primary: false,
                     onTap: () async {
                       await Repo.i.archiveAccount(a.id!);
-                      if (c.mounted) Navigator.pop(c, false);
+                      if (c.mounted) Navigator.pop(c, 'removed');
                     },
                   ),
                 ),
                 const SizedBox(width: 8),
               ],
-              Expanded(child: PillButton(label: 'Save', onTap: () => Navigator.pop(c, true))),
+              Expanded(child: PillButton(label: 'Save', onTap: () => Navigator.pop(c, 'save'))),
             ]),
           ]),
         ),
       ),
     );
-    if (saved == true && name.text.trim().isNotEmpty) {
+    if (saved == 'merge' && a != null) {
+      if (!context.mounted) return;
+      final others = (await Repo.i.accounts()).where((x) => x.id != a.id).toList();
+      if (!context.mounted || others.isEmpty) return;
+      final target = await showModalBottomSheet<Account>(
+        context: context,
+        builder: (c) => ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          children: [
+            Padding(padding: const EdgeInsets.fromLTRB(4, 0, 4, 12), child: Text('Merge "${a.name}" into…', style: T.title)),
+            for (final o in others)
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                leading: const CategoryBadge(Icons.account_balance_outlined, size: 40),
+                title: Text(o.name, style: T.body),
+                subtitle: o.last4 == null ? null : Text('Digits ${o.last4}', style: T.small),
+                onTap: () => Navigator.pop(c, o),
+              ),
+          ],
+        ),
+      );
+      if (target == null || !context.mounted) return;
+      final n = await Repo.i.accountTxnCount(a.id!);
+      if (!context.mounted) return;
+      final ok = await confirm(context, 'Merge into ${target.name}?',
+          '$n entr${n == 1 ? 'y moves' : 'ies move'} to ${target.name}, and ${a.name} is removed. Future SMS with either set of digits go to ${target.name}.',
+          yes: 'Merge');
+      if (ok) await Repo.i.mergeAccounts(a.id!, target.id!);
+      return;
+    }
+    if (saved == 'save' && name.text.trim().isNotEmpty) {
       await Repo.i.saveAccount(Account(
         id: a?.id,
         name: name.text.trim(),
         type: type,
-        last4: last4.text.trim().isEmpty ? null : last4.text.trim(),
+        last4: last4.text.trim().isEmpty
+            ? null
+            : last4.text.split(RegExp(r'[,\s]+')).map((x) => x.replaceAll(RegExp(r'[^0-9]'), '')).where((x) => x.length >= 3).join(','),
         openingBalance: a?.openingBalance ?? 0,
       ));
     }

@@ -16,7 +16,9 @@ import android.os.Looper
 import android.provider.ContactsContract
 import android.provider.MediaStore
 import android.provider.Settings
-import io.flutter.embedding.android.FlutterActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.security.SecureRandom
@@ -26,14 +28,13 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.PBEKeySpec
 import javax.crypto.spec.SecretKeySpec
 
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
 
     companion object {
         @Volatile
         var channel: MethodChannel? = null
         private const val REQ_SMS = 101
         private const val REQ_NOTIF = 102
-        private const val REQ_AUTH = 201
         private const val REQ_EXPORT = 202
         private const val REQ_IMPORT = 203
         private const val REQ_CONTACT = 204
@@ -309,13 +310,32 @@ class MainActivity : FlutterActivity() {
             result.success(true)
             return
         }
-        val i = km.createConfirmDeviceCredentialIntent("Unlock Tabs", "Confirm it's you")
-        if (i == null) {
-            result.success(true)
-            return
+        var answered = false
+        fun answer(ok: Boolean) {
+            if (answered) return
+            answered = true
+            result.success(ok)
         }
-        pendingResult = result
-        startActivityForResult(i, REQ_AUTH)
+        val executor = java.util.concurrent.Executor { r -> main.post(r) }
+        val prompt = BiometricPrompt(this, executor, object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(res: BiometricPrompt.AuthenticationResult) = answer(true)
+            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) = answer(false)
+        })
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Unlock Tabs")
+            .setSubtitle("Use your fingerprint, face or screen lock")
+        if (Build.VERSION.SDK_INT >= 30) {
+            info.setAllowedAuthenticators(
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+        } else {
+            info.setDeviceCredentialAllowed(true)
+        }
+        try {
+            prompt.authenticate(info.build())
+        } catch (e: Exception) {
+            answer(false)
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -330,7 +350,6 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
-            REQ_AUTH -> finishPending(resultCode == Activity.RESULT_OK)
             REQ_CONTACT -> {
                 val uri = data?.data
                 if (resultCode != Activity.RESULT_OK || uri == null) {

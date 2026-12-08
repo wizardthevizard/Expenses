@@ -86,10 +86,10 @@ class Repo {
     _changed();
   }
 
-  Future<Person?> personByUpi(String vpa) async {
-    final v = vpa.toLowerCase();
+  /// Finds who a payment was with, from its UPI ID, phone-number UPI ID or name.
+  Future<Person?> personMatching(String? counterparty, String? vpa) async {
     for (final p in await people()) {
-      if (p.upiIds.contains(v)) return p;
+      if (p.matches(counterparty, vpa)) return p;
     }
     return null;
   }
@@ -115,17 +115,52 @@ class Repo {
     _changed();
   }
 
-  /// Finds an account by its last digits, creating "<Bank> ··1234" if missing.
-  Future<int?> accountForSms(String? bank, String? last4) async {
-    if (last4 == null || last4.isEmpty) return null;
+  static List<String> _ids(Object? raw) =>
+      ((raw as String?) ?? '').split(',').map((x) => x.trim()).where((x) => x.isNotEmpty).toList();
+
+  /// Finds the account an SMS refers to by its digits. Banks show either the
+  /// first or the last digits, so an account can hold several digit sets.
+  /// When the bank has exactly one account, unknown digits are attached to it
+  /// instead of creating a duplicate.
+  Future<int?> accountForSms(String? bank, String? digits) async {
+    if (digits == null || digits.isEmpty) return null;
     final rows = await _db.query('accounts', where: 'archived = 0');
     for (final r in rows) {
-      final l = r['last4'] as String?;
-      if (l != null && l.isNotEmpty && (l.endsWith(last4) || last4.endsWith(l))) return r['id'] as int;
+      for (final id in _ids(r['last4'])) {
+        if (id.endsWith(digits) || digits.endsWith(id)) return r['id'] as int;
+      }
     }
-    final id = await _db.insert('accounts', {'name': '${bank ?? 'Bank'} ··$last4', 'type': 'bank', 'last4': last4});
-    return id;
+    if (bank != null) {
+      final b = bank.toLowerCase();
+      final same = rows.where((r) => r['type'] != 'cash' && (r['name'] as String).toLowerCase().startsWith(b)).toList();
+      if (same.length == 1) {
+        final r = same.first;
+        await _db.update('accounts', {'last4': [..._ids(r['last4']), digits].join(',')},
+            where: 'id = ?', whereArgs: [r['id']]);
+        return r['id'] as int;
+      }
+    }
+    return _db.insert('accounts', {'name': '${bank ?? 'Bank'} ··$digits', 'type': 'bank', 'last4': digits});
   }
+
+  /// Moves everything from account [fromId] into [intoId] and removes [fromId].
+  Future<void> mergeAccounts(int fromId, int intoId) async {
+    await _db.transaction((tx) async {
+      final a = await tx.query('accounts', where: 'id IN (?, ?)', whereArgs: [fromId, intoId]);
+      final ids = <String>{};
+      for (final r in a) {
+        ids.addAll(_ids(r['last4']));
+      }
+      await tx.update('txns', {'account_id': intoId}, where: 'account_id = ?', whereArgs: [fromId]);
+      await tx.update('recurring', {'account_id': intoId}, where: 'account_id = ?', whereArgs: [fromId]);
+      await tx.update('accounts', {'last4': ids.join(',')}, where: 'id = ?', whereArgs: [intoId]);
+      await tx.update('accounts', {'archived': 1, 'last4': null}, where: 'id = ?', whereArgs: [fromId]);
+    });
+    _changed();
+  }
+
+  Future<int> accountTxnCount(int id) async =>
+      Sqflite.firstIntValue(await _db.rawQuery('SELECT COUNT(*) FROM txns WHERE account_id = ?', [id])) ?? 0;
 
   Future<List<Category>> categories({String? kind}) async => (await _db.query('categories',
           where: kind == null ? null : 'kind = ?', whereArgs: kind == null ? null : [kind], orderBy: 'id'))
@@ -244,6 +279,31 @@ class Repo {
       await tx.insert('settlements', {'due_id': r['id'], 'txn_id': txnId, 'amount': take, 'at': at.millisecondsSinceEpoch});
       left -= take;
     }
+  }
+
+  /// Parts of a split payment.
+  Future<List<Txn>> splitParts(int parentId) async =>
+      (await _db.query('txns', where: 'split_of = ?', whereArgs: [parentId], orderBy: 'id')).map(Txn.fromMap).toList();
+
+  /// Replaces the parts of a split payment (old parts and their dues are removed).
+  Future<void> replaceSplitParts(int parentId, List<Txn> parts) async {
+    final old = await splitParts(parentId);
+    await _db.transaction((tx) async {
+      for (final o in old) {
+        await _removeEffects(tx, o.id!);
+        await tx.delete('txns', where: 'id = ?', whereArgs: [o.id]);
+      }
+      for (final p in parts) {
+        final t = Txn(
+          kind: p.kind, amount: p.amount, at: p.at, accountId: p.accountId, categoryId: p.categoryId,
+          counterparty: p.counterparty, forPersonId: p.forPersonId, recoverFromId: p.recoverFromId,
+          note: p.note, status: 'confirmed', source: p.source, splitOf: parentId,
+        );
+        final id = await tx.insert('txns', t.toMap()..remove('id'));
+        await _applyEffects(tx, t.copyWith(id: id));
+      }
+    });
+    _changed();
   }
 
   Future<Txn?> txn(int id) async {
@@ -461,6 +521,36 @@ class Repo {
     _changed();
   }
 
+  /// Creates or updates an AutoPay mandate seen in SMS (tracked only, never auto-logged).
+  Future<void> upsertMandate({required String merchant, int? amount, required bool active, required String note, DateTime? next}) async {
+    final rows = await _db.query('recurring', where: 'track_only = 1 AND lower(name) = ?', whereArgs: [merchant.toLowerCase()]);
+    if (rows.isEmpty) {
+      await _db.insert('recurring', {
+        'name': merchant,
+        'kind': 'expense',
+        'amount': amount ?? 0,
+        'every': 'monthly',
+        'next_at': (next ?? DateTime.now()).millisecondsSinceEpoch,
+        'auto_add': 0,
+        'active': active ? 1 : 0,
+        'track_only': 1,
+        'status_note': note,
+      });
+    } else {
+      await _db.update(
+          'recurring',
+          {
+            if (amount != null && amount > 0) 'amount': amount,
+            if (next != null) 'next_at': next.millisecondsSinceEpoch,
+            'active': active ? 1 : 0,
+            'status_note': note,
+          },
+          where: 'id = ?',
+          whereArgs: [rows.first['id']]);
+    }
+    _changed();
+  }
+
   Future<void> deleteRecurring(int id) async {
     await _db.delete('recurring', where: 'id = ?', whereArgs: [id]);
     _changed();
@@ -504,6 +594,14 @@ class Repo {
         conflictAlgorithm: ConflictAlgorithm.ignore);
     return id <= 0 ? null : id;
   }
+
+  Future<List<SmsRecord>> storedSms({String? status}) async => (await _db.query('sms',
+          where: status == null ? null : 'status = ?', whereArgs: status == null ? null : [status], orderBy: 'received_at'))
+      .map(SmsRecord.fromMap)
+      .toList();
+
+  Future<void> setSmsStatus(int id, String status) async =>
+      _db.update('sms', {'status': status}, where: 'id = ?', whereArgs: [id]);
 
   Future<bool> smsSeen(int androidId) async =>
       (await _db.query('sms', columns: ['id'], where: 'android_id = ?', whereArgs: [androidId])).isNotEmpty;

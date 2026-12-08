@@ -83,7 +83,7 @@ class _StatementScreenState extends State<StatementScreen> {
   }
 
   Future<void> _whatsapp(_SD d) async {
-    final phone = (d.person.phone ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+    final phone = (d.person.phones.isEmpty ? '' : d.person.phones.first).replaceAll(RegExp(r'[^0-9]'), '');
     final text = _text(d);
     if (phone.length >= 10) {
       final full = phone.length == 10 ? '91$phone' : phone;

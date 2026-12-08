@@ -101,10 +101,10 @@ class _CatRow extends StatelessWidget {
 }
 
 /// Bottom sheet to create or edit a category (and its budget).
-Future<void> editCategory(BuildContext context, Category? c, int? budget) async {
+Future<void> editCategory(BuildContext context, Category? c, int? budget, {String kind = 'expense'}) async {
   final name = TextEditingController(text: c?.name ?? '');
   final budgetCtl = TextEditingController(text: budget == null ? '' : '${budget ~/ 100}');
-  var kind = c?.kind ?? 'expense';
+  var kindSel = c?.kind ?? kind;
   var icon = c?.icon ?? 'other';
   final action = await showModalBottomSheet<String>(
     context: context,
@@ -119,9 +119,9 @@ Future<void> editCategory(BuildContext context, Category? c, int? budget) async 
             if (c == null) ...[
               ChoiceChips<String>(
                 options: const ['expense', 'income'],
-                selected: kind,
+                selected: kindSel,
                 label: (v) => v == 'expense' ? 'Spending' : 'Income',
-                onSelected: (v) => setSt(() => kind = v),
+                onSelected: (v) => setSt(() => kindSel = v),
               ),
               const SizedBox(height: 12),
             ],
@@ -145,7 +145,7 @@ Future<void> editCategory(BuildContext context, Category? c, int? budget) async 
                   ),
                 ),
             ]),
-            if (kind == 'expense') ...[
+            if (kindSel == 'expense') ...[
               const SizedBox(height: 12),
               TextField(
                 controller: budgetCtl,
@@ -176,10 +176,10 @@ Future<void> editCategory(BuildContext context, Category? c, int? budget) async 
   if (action != 'save' || name.text.trim().isEmpty) return;
   int id;
   if (c == null) {
-    id = await Repo.i.addCategory(Category(name: name.text.trim(), kind: kind, icon: icon));
+    id = await Repo.i.addCategory(Category(name: name.text.trim(), kind: kindSel, icon: icon));
   } else {
     id = c.id!;
     await Repo.i.updateCategory(Category(id: c.id, name: name.text.trim(), kind: c.kind, icon: icon));
   }
-  if (kind == 'expense') await Repo.i.setCategoryBudget(id, parsePaise(budgetCtl.text));
+  if (kindSel == 'expense') await Repo.i.setCategoryBudget(id, parsePaise(budgetCtl.text));
 }

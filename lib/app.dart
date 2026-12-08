@@ -56,7 +56,7 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
       _locked = lock;
     });
     if (onboarded) {
-      unawaited(SmsIngest.scan());
+      unawaited(SmsIngest.reparseStoredMandates().then((_) => SmsIngest.scan()));
       unawaited(RecurringRunner.run());
       unawaited(ReminderSync.sync());
       if (await Native.launchedForReview()) {
@@ -81,6 +81,7 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (Native.authInProgress) return; // the unlock prompt itself pauses/resumes the app
     if (state == AppLifecycleState.paused) {
       _pausedAt = DateTime.now();
     } else if (state == AppLifecycleState.resumed) {
@@ -133,7 +134,11 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
       home: home,
       builder: (context, child) => Stack(fit: StackFit.expand, children: [
         if (child != null) child,
-        if (_locked) LockScreen(onUnlocked: () => setState(() => _locked = false)),
+        if (_locked)
+          LockScreen(onUnlocked: () => setState(() {
+                _locked = false;
+                _pausedAt = null;
+              })),
       ]),
     );
   }
@@ -160,7 +165,13 @@ class _ShellState extends State<Shell> {
       const DuesScreen(),
       const InsightsScreen(),
     ];
-    return Scaffold(
+    return PopScope(
+      // Back on People / Dues / Insights goes to Home first instead of closing the app.
+      canPop: _tab == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _tab != 0) setState(() => _tab = 0);
+      },
+      child: Scaffold(
       backgroundColor: C.ground,
       body: SafeArea(bottom: false, child: IndexedStack(index: _tab, children: pages)),
       extendBody: true,
@@ -204,6 +215,7 @@ class _ShellState extends State<Shell> {
           ),
         ),
       ),
+    ),
     );
   }
 }

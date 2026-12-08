@@ -68,7 +68,7 @@ class PersonDetailScreen extends StatelessWidget {
 
   Future<void> _share(BuildContext context, _PD d, {bool whatsapp = false}) async {
     final text = statement(d, myUpi: await Repo.i.getSetting('my_upi'), myName: await Repo.i.getSetting('my_name'));
-    final phone = (d.person.phone ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+    final phone = (d.person.phones.isEmpty ? '' : d.person.phones.first).replaceAll(RegExp(r'[^0-9]'), '');
     if (whatsapp && phone.length >= 10) {
       final full = phone.length == 10 ? '91$phone' : phone;
       final ok = await Native.openUrl('https://wa.me/$full?text=${Uri.encodeComponent(text)}');

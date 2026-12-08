@@ -103,7 +103,17 @@ class Native {
 
   /// Shows the device lock screen (PIN / pattern / fingerprint). True if passed
   /// or if the device has no lock set.
-  static Future<bool> authenticate() async => (await _call<bool>('authenticate')) ?? true;
+  /// True while the unlock prompt is showing, so the app doesn't re-lock itself.
+  static bool authInProgress = false;
+
+  static Future<bool> authenticate() async {
+    authInProgress = true;
+    try {
+      return (await _call<bool>('authenticate')) ?? true;
+    } finally {
+      authInProgress = false;
+    }
+  }
   static Future<bool> deviceSecure() async => (await _call<bool>('deviceSecure')) ?? false;
 
   /// Encrypts [json] with [password] and asks the user where to save it.

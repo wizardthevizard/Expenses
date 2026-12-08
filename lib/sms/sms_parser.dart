@@ -30,6 +30,16 @@ class ParsedSms {
       'ParsedSms(${isDebit ? 'DEBIT' : 'CREDIT'} $amount, bank=$bank, last4=$last4, cp=$counterparty, vpa=$vpa, ref=$ref)';
 }
 
+/// An AutoPay / UPI mandate / standing-instruction message.
+class ParsedMandate {
+  final String merchant;
+  final int? amount;
+  final String action; // created | cancelled | paused | resumed | upcoming
+  const ParsedMandate(this.merchant, this.amount, this.action);
+  @override
+  String toString() => 'ParsedMandate($action $merchant $amount)';
+}
+
 class SmsParser {
   /// Sender header codes (after stripping the "XY-" prefix) -> bank name.
   static const bankSenders = <String, String>{
@@ -76,6 +86,8 @@ class SmsParser {
   static final _balanceBefore = RegExp(r'(bal(ance)?|limit|avl|available|outstanding)[^0-9]{0,14}$', caseSensitive: false);
 
   static final _last4Masked = RegExp(r'(?:[xX*]+|\bNN)\s?([0-9]{3,4})\b');
+  // Some apps' SMS show the first digits instead: "A/c 5010XXXXXX".
+  static final _first4Masked = RegExp(r'\b([0-9]{4})[xX*]{3,}');
   static final _last4Plain = RegExp(r'(?:card|a/c|acct|account|ac)\s*(?:no\.?|number)?\s*(?:ending\s*(?:with)?\s*)?([0-9]{4})\b',
       caseSensitive: false);
 
@@ -94,6 +106,51 @@ class SmsParser {
     RegExp(r'\b(?:from|by)\s+(?:vpa\s+)?([A-Za-z0-9@._\-& ]{2,40}?)(?=\s+(?:on|ref|upi|avl|via|\(upi)\b|[.,;\n(]|$)',
         caseSensitive: false),
   ];
+
+  static final _mandateWord =
+      RegExp(r'auto\s?-?pay|mandate|standing instruction|\bsi\b|e-?nach|recurring payment|subscription', caseSensitive: false);
+  static final _mandateMerchant = <RegExp>[
+    RegExp(r'\btowards\s+([A-Za-z][A-Za-z0-9 .&*_\-]{1,30}?)(?=\s+(?:of|for|on|with|has|is|was|from|via|using|rs\.?|inr|towards|mandate|autopay|upi)\b|[.,;:\n(]|$)',
+        caseSensitive: false),
+    RegExp(r'\b(?:for|to|with)\s+([A-Z][A-Za-z0-9 .&*_\-]{1,30}?)(?=\s+(?:of|for|on|with|has|is|was|from|via|using|rs\.?|inr|towards|mandate|autopay|upi)\b|[.,;:\n(]|$)'),
+  ];
+  static final _merchantJunk = RegExp(r'^(your|you|a/c|account|upi|autopay|auto pay|mandate|the|amount|rs|inr|bank|card)$', caseSensitive: false);
+
+  /// Parses AutoPay mandate SMS: set up, cancelled, paused, resumed, or an
+  /// upcoming debit notice. Returns null for anything else.
+  static ParsedMandate? parseMandate(String sender, String body) {
+    if (!isBusinessSender(sender)) return null;
+    final text = body.replaceAll('\r', '');
+    if (!_mandateWord.hasMatch(text)) return null;
+    if (RegExp(r'\b(otp|one[\s-]?time password)\b', caseSensitive: false).hasMatch(text)) return null;
+    final l = text.toLowerCase();
+    String? action;
+    if (RegExp(r'revok|cancel|deactivat|terminat|deleted|removed').hasMatch(l)) {
+      action = 'cancelled';
+    } else if (RegExp(r'\bpaus').hasMatch(l)) {
+      action = 'paused';
+    } else if (RegExp(r'resum|unpaus').hasMatch(l)) {
+      action = 'resumed';
+    } else if (RegExp(r'will be (debited|deducted|charged)|is due|scheduled|upcoming').hasMatch(l)) {
+      action = 'upcoming';
+    } else if (RegExp(r'creat|set ?up|register|activat|approved|successful').hasMatch(l)) {
+      action = 'created';
+    }
+    if (action == null) return null;
+    String? merchant;
+    for (final re in _mandateMerchant) {
+      for (final m in re.allMatches(text)) {
+        final c = _clean(m.group(1));
+        if (c != null && !_merchantJunk.hasMatch(c) && !RegExp(r'^\d').hasMatch(c)) {
+          merchant = c;
+          break;
+        }
+      }
+      if (merchant != null) break;
+    }
+    if (merchant == null) return null;
+    return ParsedMandate(merchant, _amount(text), action);
+  }
 
   /// Normalised sender header: "VM-HDFCBK-S" -> "HDFCBK".
   static String header(String sender) {
@@ -140,7 +197,9 @@ class SmsParser {
 
     final bank = bankFor(sender, text);
     final isCard = RegExp(r'\bcard\b', caseSensitive: false).hasMatch(text);
-    final last4 = _last4Masked.firstMatch(text)?.group(1) ?? _last4Plain.firstMatch(text)?.group(1);
+    final last4 = _last4Masked.firstMatch(text)?.group(1) ??
+        _first4Masked.firstMatch(text)?.group(1) ??
+        _last4Plain.firstMatch(text)?.group(1);
 
     String? ref;
     String? cp;

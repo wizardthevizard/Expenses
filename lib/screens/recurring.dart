@@ -42,7 +42,8 @@ class RecurringScreen extends StatelessWidget {
                       Panel(
                         radius: R.card,
                         child: Column(children: [
-                          const EmptyNote('Rent, phone recharge, Netflix, gym fees… Add them once and Tabs logs them for you.',
+                          const EmptyNote(
+                              'Rent, phone recharge, Netflix, gym fees… Add them once and Tabs logs them for you. AutoPay mandates from your bank SMS also show up here.',
                               icon: Icons.event_repeat),
                           PillButton(label: 'Add a repeating payment', onTap: () => open(null)),
                         ]),
@@ -66,9 +67,26 @@ class RecurringScreen extends StatelessWidget {
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text(r.name, style: r.active ? T.body : T.body.copyWith(color: C.muted)),
+                                    Row(children: [
+                                      Flexible(
+                                        child: Text(r.name,
+                                            style: r.active ? T.body : T.body.copyWith(color: C.muted),
+                                            overflow: TextOverflow.ellipsis),
+                                      ),
+                                      if (r.trackOnly) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                          decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(6), border: Border.all(color: C.borderStrong)),
+                                          child: const Text('AutoPay', style: T.small),
+                                        ),
+                                      ],
+                                    ]),
                                     Text(
-                                      [
+                                      r.trackOnly
+                                          ? (r.statusNote ?? 'AutoPay (from SMS)')
+                                          : [
                                         Recurring.everyLabel(r.every),
                                         r.active ? 'next ${dayMonth(r.nextAt)}' : 'paused',
                                         if (r.autoAdd) 'auto',
@@ -176,6 +194,8 @@ class _RecurringEditScreenState extends State<RecurringEditScreen> {
       nextAt: DateTime(_next.year, _next.month, _next.day, 9),
       autoAdd: _auto,
       active: _active,
+      trackOnly: widget.item?.trackOnly ?? false,
+      statusNote: widget.item?.statusNote,
     ));
     await RecurringRunner.run();
     if (mounted) Navigator.of(context).pop();

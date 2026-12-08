@@ -6,7 +6,7 @@ class AppDb {
   AppDb._();
   static final AppDb instance = AppDb._();
 
-  static const version = 2;
+  static const version = 3;
   Database? _db;
 
   Database get db {
@@ -27,7 +27,7 @@ class AppDb {
         for (final s in schema) {
           batch.execute(s);
         }
-        for (final st in v2) {
+        for (final st in [...v2, ...v3]) {
           batch.execute(st);
         }
         _seed(batch);
@@ -37,6 +37,15 @@ class AppDb {
         if (oldV < 2) {
           for (final st in v2) {
             await db.execute(st);
+          }
+        }
+        if (oldV < 3) {
+          for (final st in v3) {
+            await db.execute(st);
+          }
+          for (final c in v3Categories) {
+            final exists = await db.query('categories', where: 'name = ?', whereArgs: [c[0]]);
+            if (exists.isEmpty) await db.insert('categories', {'name': c[0], 'kind': 'expense', 'icon': c[1]});
           }
         }
       },
@@ -164,6 +173,20 @@ class AppDb {
       active INTEGER NOT NULL DEFAULT 1)''',
   ];
 
+  /// Version 3: aliases for people, linked split parts, AutoPay mandates.
+  static const v3 = <String>[
+    'ALTER TABLE people ADD COLUMN aliases TEXT',
+    'ALTER TABLE txns ADD COLUMN split_of INTEGER REFERENCES txns(id) ON DELETE CASCADE',
+    'ALTER TABLE recurring ADD COLUMN track_only INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE recurring ADD COLUMN status_note TEXT',
+  ];
+
+  static const v3Categories = [
+    ['Printing & photos', 'print'],
+    ['Subscriptions', 'subscriptions'],
+    ['Personal care', 'care'],
+  ];
+
   static const expenseCategories = [
     ['Food', 'food'],
     ['Groceries', 'groceries'],
@@ -178,6 +201,9 @@ class AppDb {
     ['Travel', 'travel'],
     ['Gifts', 'gift'],
     ['Bike', 'bike'],
+    ['Printing & photos', 'print'],
+    ['Subscriptions', 'subscriptions'],
+    ['Personal care', 'care'],
     ['Other', 'other'],
   ];
   static const incomeCategories = [
