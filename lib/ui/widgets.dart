@@ -29,6 +29,8 @@ const categoryIcons = <String, IconData>{
   'subscriptions': Icons.subscriptions_outlined,
   'care': Icons.spa_outlined,
   'fees': Icons.gavel_outlined,
+  'doctor': Icons.medical_services_outlined,
+  'medicine': Icons.medication_outlined,
   'wallet': Icons.account_balance_wallet_outlined,
   'salary': Icons.work_outline,
   'refund': Icons.undo_outlined,
@@ -43,6 +45,7 @@ IconData kindIcon(String kind) => switch (kind) {
       TxnKind.repayIn => Icons.call_received,
       TxnKind.repayOut => Icons.call_made,
       TxnKind.emi => Icons.account_balance_outlined,
+      TxnKind.withdraw => Icons.local_atm,
       TxnKind.income => Icons.south,
       _ => Icons.north,
     };
@@ -811,4 +814,72 @@ Future<bool> confirm(BuildContext context, String title, String body, {String ye
     ),
   );
   return r ?? false;
+}
+
+// ------------------------------------------------------------------ list rows & quick inputs
+/// A tappable settings-style row: icon, title, subtitle, trailing.
+class ListItem extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String value;
+  final VoidCallback? onTap;
+  final Widget? trailing;
+  const ListItem({super.key, required this.icon, required this.title, required this.value, this.onTap, this.trailing});
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Row(children: [
+            Icon(icon, size: 20, color: C.textSecondary),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(title, style: T.body, maxLines: 1, overflow: TextOverflow.ellipsis),
+                Text(value, style: T.small, maxLines: 3, overflow: TextOverflow.ellipsis),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            trailing ?? (onTap != null ? const Icon(Icons.chevron_right, color: C.muted, size: 20) : const SizedBox()),
+          ]),
+        ),
+      );
+}
+
+/// Bottom sheet asking for one amount. Returns paise, or null if cancelled.
+/// With [allowOff], an empty field returns 0 ("off").
+Future<int?> askAmount(BuildContext context, String title,
+    {String? help, int? initial, String label = 'Amount', bool allowOff = false, String save = 'Save'}) async {
+  final c = TextEditingController(
+      text: initial == null || initial == 0 ? '' : (initial / 100).toStringAsFixed(initial % 100 == 0 ? 0 : 2));
+  final ok = await showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheet) => Padding(
+      padding: EdgeInsets.fromLTRB(16, 0, 16, 16 + MediaQuery.of(sheet).viewInsets.bottom),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: T.title),
+        if (help != null) ...[
+          const SizedBox(height: 6),
+          Text(help, style: T.label.copyWith(height: 1.4)),
+        ],
+        const SizedBox(height: 14),
+        TextField(
+          controller: c,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          style: T.body,
+          decoration: fieldDecoration(label, prefix: '₹ ', hint: allowOff ? 'Leave empty to turn off' : null),
+          onSubmitted: (_) => Navigator.pop(sheet, true),
+        ),
+        const SizedBox(height: 14),
+        PillButton(label: save, onTap: () => Navigator.pop(sheet, true)),
+      ]),
+    ),
+  );
+  if (ok != true) return null;
+  final raw = c.text.trim();
+  if (raw.isEmpty) return allowOff ? 0 : null;
+  return parsePaise(raw);
 }

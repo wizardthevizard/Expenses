@@ -64,3 +64,13 @@ int? evalExpression(String expr) {
   }
   return total;
 }
+
+/// Same value as Java/Kotlin `String.hashCode()`, so Dart and the SMS receiver
+/// can agree on a key for a message.
+String javaHash(String s) {
+  var h = 0;
+  for (final c in s.codeUnits) {
+    h = (31 * h + c) & 0xFFFFFFFF;
+  }
+  return (h >= 0x80000000 ? h - 0x100000000 : h).toString();
+}

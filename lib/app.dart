@@ -7,6 +7,8 @@ import 'data/recurring_runner.dart';
 import 'data/reminders.dart';
 import 'data/repo.dart';
 import 'screens/add_txn.dart';
+import 'screens/balance.dart';
+import 'screens/recap.dart';
 import 'screens/dues.dart';
 import 'screens/home.dart';
 import 'screens/insights.dart';
@@ -43,6 +45,7 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
     }));
     _subs.add(Native.openReview.stream.listen((_) => _openReview()));
     _subs.add(Native.openAdd.stream.listen((_) => _openAdd()));
+    _subs.add(Native.openTarget.stream.listen(_openTarget));
     Repo.i.changes.addListener(ReminderSync.schedule);
     _start();
   }
@@ -59,13 +62,17 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
       unawaited(SmsIngest.reparseStoredMandates()
           .then((_) => Repo.i.pruneIgnoredSms())
           .then((_) => SmsIngest.scan())
-          .then((_) => SmsIngest.linkPendingSubscriptions()));
+          .then((_) => SmsIngest.linkPendingSubscriptions())
+          .then((_) => SmsIngest.backfillReadings()));
       unawaited(RecurringRunner.run());
       unawaited(ReminderSync.sync());
       if (await Native.launchedForReview()) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _openReview());
       } else if (await Native.launchedForAdd()) {
         WidgetsBinding.instance.addPostFrameCallback((_) => _openAdd());
+      } else {
+        final target = await Native.launchedTarget();
+        if (target != null) WidgetsBinding.instance.addPostFrameCallback((_) => _openTarget(target));
       }
     }
   }
@@ -74,6 +81,17 @@ class _TabsAppState extends State<TabsApp> with WidgetsBindingObserver {
     final nav = navigatorKey.currentState;
     if (nav == null) return;
     nav.push(MaterialPageRoute(builder: (_) => const ReviewScreen()));
+  }
+
+  void _openTarget(String target) {
+    final nav = navigatorKey.currentState;
+    if (nav == null || _onboarded != true) return;
+    if (target == 'recap') {
+      final now = DateTime.now();
+      nav.push(MaterialPageRoute(builder: (_) => RecapScreen(month: DateTime(now.year, now.month - 1))));
+    } else if (target == 'balance') {
+      nav.push(MaterialPageRoute(builder: (_) => const BalanceScreen()));
+    }
   }
 
   void _openAdd() {

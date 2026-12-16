@@ -7,6 +7,7 @@ import '../data/repo.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'filtered_txns.dart';
+import 'recap.dart';
 
 class _ID {
   final int spent;
@@ -65,6 +66,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
           children: [
             Row(children: [
               const Expanded(child: Text('Insights', style: T.title)),
+              RoundButton(
+                icon: Icons.auto_graph,
+                tooltip: 'Month recap',
+                size: 44,
+                onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => RecapScreen(month: _month))),
+              ),
+              const SizedBox(width: 8),
               RoundButton(
                 icon: Icons.chevron_left,
                 tooltip: 'Previous month',

@@ -6,7 +6,7 @@ class AppDb {
   AppDb._();
   static final AppDb instance = AppDb._();
 
-  static const version = 5;
+  static const version = 6;
   Database? _db;
 
   Database get db {
@@ -27,7 +27,7 @@ class AppDb {
         for (final s in schema) {
           batch.execute(s);
         }
-        for (final st in [...v2, ...v3]) {
+        for (final st in [...v2, ...v3, ...v6]) {
           batch.execute(st);
         }
         _seed(batch);
@@ -57,6 +57,15 @@ class AppDb {
         if (oldV < 5) {
           final exists = await db.query('categories', where: "icon = 'fees'");
           if (exists.isEmpty) await db.insert('categories', {'name': 'Bank charges & fines', 'kind': 'expense', 'icon': 'fees'});
+        }
+        if (oldV < 6) {
+          for (final st in v6) {
+            await db.execute(st);
+          }
+          for (final c in v6Categories) {
+            final exists = await db.query('categories', where: 'icon = ?', whereArgs: [c[1]]);
+            if (exists.isEmpty) await db.insert('categories', {'name': c[0], 'kind': 'expense', 'icon': c[1]});
+          }
         }
       },
     );
@@ -203,6 +212,42 @@ class AppDb {
     ['Scooty', 'scooty'],
   ];
 
+  /// Version 6: balance checks, adjustments, savings goals, Doctor & Medicines.
+  static const v6 = <String>[
+    '''CREATE TABLE adjustments(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER REFERENCES accounts(id) ON DELETE SET NULL,
+      amount INTEGER NOT NULL,
+      at INTEGER NOT NULL,
+      note TEXT)''',
+    '''CREATE TABLE bank_balances(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+      amount INTEGER NOT NULL,
+      at INTEGER NOT NULL,
+      sms_id INTEGER UNIQUE,
+      source TEXT NOT NULL DEFAULT 'sms')''',
+    'CREATE INDEX idx_bank_balances ON bank_balances(account_id, at)',
+    '''CREATE TABLE goals(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      target INTEGER NOT NULL,
+      deadline INTEGER,
+      created_at INTEGER NOT NULL,
+      done INTEGER NOT NULL DEFAULT 0)''',
+    '''CREATE TABLE goal_moves(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      goal_id INTEGER NOT NULL REFERENCES goals(id) ON DELETE CASCADE,
+      amount INTEGER NOT NULL,
+      at INTEGER NOT NULL,
+      note TEXT)''',
+  ];
+
+  static const v6Categories = [
+    ['Doctor', 'doctor'],
+    ['Medicines', 'medicine'],
+  ];
+
   static const expenseCategories = [
     ['Food', 'food'],
     ['Groceries', 'groceries'],
@@ -213,6 +258,8 @@ class AppDb {
     ['Rent', 'rent'],
     ['Education', 'education'],
     ['Health', 'health'],
+    ['Doctor', 'doctor'],
+    ['Medicines', 'medicine'],
     ['Entertainment', 'fun'],
     ['Travel', 'travel'],
     ['Gifts', 'gift'],

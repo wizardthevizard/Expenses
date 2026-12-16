@@ -51,10 +51,12 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingPassword: String? = null
     private var launchedForReview = false
     private var launchedForAdd = false
+    private var launchedTarget: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         launchedForReview = intent?.getBooleanExtra("openReview", false) == true
         launchedForAdd = intent?.getBooleanExtra("openAdd", false) == true
+        launchedTarget = intent?.getStringExtra("openTarget")
         super.onCreate(savedInstanceState)
     }
 
@@ -66,6 +68,7 @@ class MainActivity : FlutterFragmentActivity() {
         if (intent.getBooleanExtra("openAdd", false)) {
             channel?.invokeMethod("openAdd", null)
         }
+        intent.getStringExtra("openTarget")?.let { channel?.invokeMethod("openTarget", it) }
     }
 
     override fun onDestroy() {
@@ -191,6 +194,39 @@ class MainActivity : FlutterFragmentActivity() {
                     } catch (e: ActivityNotFoundException) {
                         finishPending(null)
                     }
+                }
+                "launchedTarget" -> {
+                    val v = launchedTarget
+                    launchedTarget = null
+                    result.success(v)
+                }
+                "takePick" -> result.success(Alerts.takePick(this, call.argument<String>("key") ?: ""))
+                "setQuickCats" -> {
+                    getSharedPreferences("tabs", Context.MODE_PRIVATE).edit()
+                        .putString("quick_out", call.argument<String>("out") ?: "[]")
+                        .putString("quick_in", call.argument<String>("in") ?: "[]")
+                        .apply()
+                    result.success(true)
+                }
+                "syncAlerts" -> {
+                    Alerts.configure(
+                        this,
+                        (call.argument<Number>("daily") ?: 0).toLong(),
+                        (call.argument<Number>("big") ?: 0).toLong(),
+                        call.argument<String>("day") ?: "",
+                        (call.argument<Number>("spent") ?: 0).toLong()
+                    )
+                    result.success(true)
+                }
+                "notify" -> {
+                    Alerts.post(
+                        this,
+                        (call.argument<Number>("id") ?: 1).toInt(),
+                        call.argument<String>("title") ?: "",
+                        call.argument<String>("text") ?: "",
+                        call.argument<String>("open")
+                    )
+                    result.success(true)
                 }
                 "setReminders" -> {
                     Reminders.save(this, call.argument<String>("json") ?: "[]")

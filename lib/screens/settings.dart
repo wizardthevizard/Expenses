@@ -12,6 +12,7 @@ import '../ui/tokens.dart';
 import '../ui/widgets.dart';
 import 'balance.dart';
 import 'categories.dart';
+import 'goals.dart';
 import 'ignored_sms.dart';
 import 'recurring.dart';
 import 'person_edit.dart';
@@ -155,9 +156,15 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     _Item(
                       icon: Icons.account_balance_wallet_outlined,
-                      title: 'Starting balance',
-                      value: 'The money you had on a day, to show your balance now',
-                      onTap: () => editBalanceStart(context),
+                      title: 'Balance, accounts & cash',
+                      value: 'Starting balance, bank check, cash in hand',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BalanceScreen())),
+                    ),
+                    _Item(
+                      icon: Icons.flag_outlined,
+                      title: 'Savings goals',
+                      value: 'Put money aside for something',
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GoalsScreen())),
                     ),
                     _Item(
                       icon: Icons.savings_outlined,
@@ -184,6 +191,8 @@ class SettingsScreen extends StatelessWidget {
                       onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const CategoriesScreen())),
                     ),
                   ]),
+                  const SectionHeader('Spending alerts'),
+                  const _AlertsSection(),
                   const SectionHeader('SMS capture'),
                   ToggleRow(
                     icon: Icons.mail_outline,
@@ -476,4 +485,57 @@ class _Item extends StatelessWidget {
           ]),
         ),
       );
+}
+
+class _AlertsSection extends StatelessWidget {
+  const _AlertsSection();
+
+  @override
+  Widget build(BuildContext context) {
+    return Live<(int, int, bool)>(
+      load: () async => (
+        await Repo.i.getInt(ReminderSync.dailyLimitKey) ?? 0,
+        await Repo.i.getInt(ReminderSync.bigPaymentKey) ?? 0,
+        await Repo.i.getBool(ReminderSync.budgetAlertsKey, fallback: true),
+      ),
+      builder: (context, d) => Column(children: [
+        RowsCard(children: [
+          _Item(
+            icon: Icons.today_outlined,
+            title: 'Daily limit',
+            value: d.$1 == 0 ? 'Off' : 'Tell me when I spend over ${inr(d.$1)} in a day',
+            onTap: () async {
+              final v = await askAmount(context, 'Daily limit',
+                  help: "You'll get a notification the first time a day's spending goes over this.",
+                  initial: d.$1, label: 'Limit', allowOff: true);
+              if (v == null) return;
+              await Repo.i.setSetting(ReminderSync.dailyLimitKey, v <= 0 ? null : '$v');
+              if (v > 0) await Native.requestNotificationPermission();
+            },
+          ),
+          _Item(
+            icon: Icons.priority_high,
+            title: 'Big payments',
+            value: d.$2 == 0 ? 'Off' : 'Tell me about any payment of ${inr(d.$2)} or more',
+            onTap: () async {
+              final v = await askAmount(context, 'Big payment alert',
+                  help: 'Get a notification as soon as a bank SMS shows a payment this big or bigger.',
+                  initial: d.$2, label: 'Alert from', allowOff: true);
+              if (v == null) return;
+              await Repo.i.setSetting(ReminderSync.bigPaymentKey, v <= 0 ? null : '$v');
+              if (v > 0) await Native.requestNotificationPermission();
+            },
+          ),
+        ]),
+        const SizedBox(height: 8),
+        ToggleRow(
+          icon: Icons.savings_outlined,
+          label: 'Budget alerts',
+          sub: 'At 80% and 100% of your monthly and category budgets',
+          value: d.$3,
+          onChanged: (v) => Repo.i.setBool(ReminderSync.budgetAlertsKey, v),
+        ),
+      ]),
+    );
+  }
 }

@@ -39,4 +39,13 @@ void main() {
     expect(Subs.isSubscription('RAHUL K', 'Sent Rs.250 to RAHUL K'), isFalse);
     expect(Subs.isSubscription('NETFLIX', 'Rs.649 debited for UPI AutoPay'), isTrue);
   });
+
+  test('javaHash matches Java String.hashCode', () {
+    expect(javaHash(''), '0');
+    expect(javaHash('a'), '97');
+    expect(javaHash('hello'), '99162322');
+    expect(javaHash('Rs.250 debited ₹'), isNotEmpty);
+    // Overflows wrap to negative like Java.
+    expect(javaHash('polygenelubricants'), '-2147483648');
+  });
 }

@@ -14,6 +14,8 @@ import 'loans.dart';
 import 'review.dart';
 import 'settings.dart';
 import 'balance.dart';
+import 'goals.dart';
+import 'recap.dart';
 import 'sms_setup.dart';
 import 'transactions.dart';
 
@@ -32,8 +34,12 @@ class _HomeData {
   final bool smsOn;
   final bool hide;
   final int? balance;
+  final BalanceCheck? check;
+  final int? cash;
+  final List<Goal> goals;
+  final DateTime? recap; // last month, shown early in the month until dismissed
   const _HomeData(this.monthSpend, this.budget, this.week, this.theyOwe, this.iOwe, this.drafts, this.nextEmi, this.hasLoans,
-      this.recent, this.people, this.cats, this.smsOn, this.hide, this.balance);
+      this.recent, this.people, this.cats, this.smsOn, this.hide, this.balance, this.check, this.cash, this.goals, this.recap);
 }
 
 Future<_HomeData> _load() async {
@@ -56,8 +62,14 @@ Future<_HomeData> _load() async {
     final n = l.next;
     if (n != null && (next == null || n.due.isBefore(next))) next = n.due;
   }
+  final last = DateTime(now.year, now.month - 1);
+  DateTime? recap;
+  if (now.day <= 7 && !await r.getBool('recap_seen_${last.year}${last.month}') && await r.spendCount(last, monthStart(now)) > 0) {
+    recap = last;
+  }
   return _HomeData(spend, budget, week, they, i, drafts, next, loans.isNotEmpty, await r.recent(limit: 6),
-      await r.peopleById(), await r.categoriesById(), await r.getBool(SmsIngest.enabledKey) && await Native.hasSmsPermission(), await r.getBool('hide_amounts'), await r.currentBalance());
+      await r.peopleById(), await r.categoriesById(), await r.getBool(SmsIngest.enabledKey) && await Native.hasSmsPermission(), await r.getBool('hide_amounts'), await r.currentBalance(),
+      await r.balanceCheck(), await r.cashSeparate() ? await r.cashBalance() : null, (await r.goals()).where((g) => !g.done).toList(), recap);
 }
 
 class HomeScreen extends StatelessWidget {
@@ -85,6 +97,31 @@ class HomeScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
             children: [
+              if (d.recap != null) ...[
+                Panel(
+                  radius: R.card,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                  child: Row(children: [
+                    const Icon(Icons.auto_graph, color: C.text, size: 22),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: InkWell(
+                        onTap: () => _push(context, RecapScreen(month: d.recap!)),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('Your ${monthsLong[d.recap!.month - 1]} recap', style: T.bodyStrong),
+                          const Text('Where the money went, and how it compares', style: T.small),
+                        ]),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Dismiss',
+                      icon: const Icon(Icons.close, size: 18, color: C.muted),
+                      onPressed: () => Repo.i.setBool('recap_seen_${d.recap!.year}${d.recap!.month}', true),
+                    ),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+              ],
               Panel(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
@@ -116,7 +153,7 @@ class HomeScreen extends StatelessWidget {
                   const SizedBox(height: 10),
                   InkWell(
                     borderRadius: BorderRadius.circular(R.tile),
-                    onTap: () => editBalanceStart(context),
+                    onTap: () => d.balance == null ? editBalanceStart(context) : _push(context, const BalanceScreen()),
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                       decoration: BoxDecoration(
@@ -127,7 +164,11 @@ class HomeScreen extends StatelessWidget {
                       child: Row(children: [
                         const Icon(Icons.account_balance_wallet_outlined, size: 18, color: C.textSecondary),
                         const SizedBox(width: 10),
-                        const Expanded(child: Text('Balance now', style: T.body)),
+                        Expanded(child: Text(d.cash != null ? 'In the bank' : 'Balance now', style: T.body)),
+                        if (d.check != null && !d.check!.matches) ...[
+                          const Icon(Icons.error_outline, size: 16, color: C.textSecondary),
+                          const SizedBox(width: 6),
+                        ],
                         Text(
                           d.balance == null ? 'Set starting balance' : m(d.balance!),
                           style: d.balance == null ? T.label : T.amountStrong.copyWith(fontSize: 17),
@@ -135,6 +176,27 @@ class HomeScreen extends StatelessWidget {
                       ]),
                     ),
                   ),
+                  if (d.cash != null) ...[
+                    const SizedBox(height: 8),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(R.tile),
+                      onTap: () => _push(context, const BalanceScreen()),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: C.field,
+                          borderRadius: BorderRadius.circular(R.tile),
+                          border: Border.all(color: const Color(0xFF262626)),
+                        ),
+                        child: Row(children: [
+                          const Icon(Icons.payments_outlined, size: 18, color: C.textSecondary),
+                          const SizedBox(width: 10),
+                          const Expanded(child: Text('Cash in hand', style: T.body)),
+                          Text(m(d.cash!), style: T.amountStrong.copyWith(fontSize: 17)),
+                        ]),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Row(children: [
                     Expanded(
@@ -163,6 +225,10 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ]),
               ),
+              if (d.check != null && !d.check!.matches && !d.hide) ...[
+                const SizedBox(height: 12),
+                BalanceCheckCard(check: d.check),
+              ],
               const SizedBox(height: 12),
               Row(children: [
                 Expanded(
@@ -197,6 +263,8 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
               ]),
+              const SizedBox(height: 12),
+              _GoalsRow(goals: d.goals, hide: d.hide),
               SectionHeader('Recent', action: 'See all', onAction: () => _push(context, const TransactionsScreen())),
               if (d.recent.isEmpty)
                 const Panel(
@@ -223,4 +291,50 @@ class HomeScreen extends StatelessWidget {
   }
 
   Future<void> _push2(BuildContext context, Widget w) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => w));
+}
+
+class _GoalsRow extends StatelessWidget {
+  final List<Goal> goals;
+  final bool hide;
+  const _GoalsRow({required this.goals, required this.hide});
+
+  @override
+  Widget build(BuildContext context) {
+    final saved = goals.fold<int>(0, (a, g) => a + g.saved);
+    final target = goals.fold<int>(0, (a, g) => a + g.target);
+    final pct = target == 0 ? 0.0 : (saved / target).clamp(0, 1).toDouble();
+    return InkWell(
+      borderRadius: BorderRadius.circular(R.card),
+      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const GoalsScreen())),
+      child: Panel(
+        radius: R.card,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            const Icon(Icons.flag_outlined, size: 20, color: C.textSecondary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                goals.isEmpty ? 'Savings goals' : (goals.length == 1 ? goals.first.name : '${goals.length} savings goals'),
+                style: T.body,
+              ),
+            ),
+            Text(
+              goals.isEmpty ? 'Start one' : (hide ? '${(pct * 100).round()}%' : '${inr(saved)} of ${inr(target)}'),
+              style: goals.isEmpty ? T.label : T.amount,
+            ),
+            const SizedBox(width: 4),
+            const Icon(Icons.chevron_right, color: C.muted, size: 20),
+          ]),
+          if (goals.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(4),
+              child: LinearProgressIndicator(value: pct, minHeight: 6, color: C.text, backgroundColor: C.border),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
 }

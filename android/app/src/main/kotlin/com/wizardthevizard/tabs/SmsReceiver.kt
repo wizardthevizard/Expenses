@@ -8,8 +8,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.provider.Telephony
+import org.json.JSONArray
 
 /**
  * Wakes the app when an SMS arrives. Parsing happens in Dart (it reads the
@@ -23,6 +25,7 @@ class SmsReceiver : BroadcastReceiver() {
         private val money = Regex("(?i)(?:rs\\.?|inr|₹)\\s*[:.]?\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)")
         private val debit = Regex("(?i)\\b(debited|sent|paid|spent|withdrawn|purchase)\\b")
         private val credit = Regex("(?i)\\b(credited|received|deposited|refund)\\b")
+        private val reversal = Regex("(?i)revers(ed|al)|credited back|refunded back|failed|unsuccessful|declined")
         private val skip = Regex("(?i)\\b(otp|one time password|will be debited|is due|due on|requested|offer|pre-?approved)\\b")
         private val phone = Regex("^\\+?[0-9 ]{7,}$")
         private val minBal = Regex("(?i)non[\\s-]*maint|min(imum)?\\.?\\s*(avg\\.?|average|monthly|quarterly)?\\s*bal|\\bm\\.?a\\.?b\\b|\\ba\\.?m\\.?b\\b|\\baqb\\b")
@@ -45,6 +48,11 @@ class SmsReceiver : BroadcastReceiver() {
         if (d == null && c == null) return
         val amount = money.find(body)?.groupValues?.get(1) ?: return
         val isDebit = c == null || (d != null && d.range.first < c.range.first)
+
+        // Spending alerts work whether or not the app is open.
+        if (isDebit && !reversal.containsMatchIn(body)) {
+            Alerts.toPaise(amount)?.let { Alerts.onDebit(context, it) }
+        }
 
         val prefs = context.getSharedPreferences("tabs", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("notify", true)) return
@@ -75,13 +83,37 @@ class SmsReceiver : BroadcastReceiver() {
             else -> "₹$amount came in"
         }
         val text = if (isFee) "Logged in Tabs automatically under Bank charges & fines." else "Tap to check and categorise it in Tabs"
-        val n = Notification.Builder(context, CHANNEL_ID)
+        val id = (System.currentTimeMillis() % 100000).toInt()
+        val b = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_tabs)
             .setContentTitle(title)
-            .setContentText(text)
+            .setContentText(if (isFee) text else "Pick a category, or tap to check it in Tabs")
             .setContentIntent(pi)
             .setAutoCancel(true)
-            .build()
-        nm.notify((System.currentTimeMillis() % 100000).toInt(), n)
+        if (!isFee) {
+            // Up to three buttons fit: the two categories used most, then "More…".
+            val cats = try {
+                JSONArray(prefs.getString(if (isDebit) "quick_out" else "quick_in", "[]") ?: "[]")
+            } catch (e: Exception) {
+                JSONArray()
+            }
+            val key = body.hashCode().toString()
+            for (i in 0 until minOf(2, cats.length())) {
+                val o = cats.optJSONObject(i) ?: continue
+                val pick = Intent(context, QuickPickReceiver::class.java).apply {
+                    putExtra("key", key)
+                    putExtra("cat", o.optInt("id", -1))
+                    putExtra("name", o.optString("name"))
+                    putExtra("notif", id)
+                    putExtra("title", title)
+                }
+                val ppi = PendingIntent.getBroadcast(
+                    context, id * 4 + i, pick, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                b.addAction(Notification.Action.Builder(null as Icon?, o.optString("name"), ppi).build())
+            }
+            b.addAction(Notification.Action.Builder(null as Icon?, "More…", pi).build())
+        }
+        nm.notify(id, b.build())
     }
 }

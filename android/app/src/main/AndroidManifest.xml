@@ -45,6 +45,7 @@
         </receiver>
 
         <receiver android:name=".ReminderReceiver" android:exported="false" />
+        <receiver android:name=".QuickPickReceiver" android:exported="false" />
         <receiver android:name=".TabsWidget" android:exported="true" android:label="Tabs">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

@@ -154,6 +154,8 @@ class Repo {
       }
       await tx.update('txns', {'account_id': intoId}, where: 'account_id = ?', whereArgs: [fromId]);
       await tx.update('recurring', {'account_id': intoId}, where: 'account_id = ?', whereArgs: [fromId]);
+      await tx.update('bank_balances', {'account_id': intoId}, where: 'account_id = ?', whereArgs: [fromId]);
+      await tx.update('adjustments', {'account_id': intoId}, where: 'account_id = ?', whereArgs: [fromId]);
       await tx.update('accounts', {'last4': ids.join(',')}, where: 'id = ?', whereArgs: [intoId]);
       await tx.update('accounts', {'archived': 1, 'last4': null}, where: 'id = ?', whereArgs: [fromId]);
     });
@@ -401,18 +403,279 @@ class Repo {
     await setSetting(balanceStartKey, '$amount');
   }
 
-  /// Money you have now: the starting balance plus everything that came in,
-  /// minus everything that went out, from the start day on.
+  static const inKinds = "('income','borrow','repay_in')";
+  static const outKinds = "('expense','lend','repay_out','emi','withdraw')";
+  static const _net =
+      "COALESCE(SUM(CASE WHEN kind IN $inKinds THEN amount WHEN kind IN $outKinds THEN -amount ELSE 0 END), 0)";
+  static const _netOut =
+      "COALESCE(SUM(CASE WHEN kind IN $outKinds THEN amount WHEN kind IN $inKinds THEN -amount ELSE 0 END), 0)";
+
+  // Cash in hand -------------------------------------------------------------
+  static const cashSeparateKey = 'cash_separate';
+  Future<bool> cashSeparate() => getBool(cashSeparateKey);
+
+  Future<List<int>> cashAccountIds() async =>
+      (await _db.query('accounts', columns: ['id'], where: "type = 'cash'")).map((r) => r['id'] as int).toList();
+
+  Future<int> cashAccountId() async {
+    final ids = await cashAccountIds();
+    if (ids.isNotEmpty) return ids.first;
+    return _db.insert('accounts', {'name': 'Cash', 'type': 'cash'});
+  }
+
+  Future<({int amount, DateTime from})?> cashStart() async {
+    final a = await getInt('cash_start');
+    final t = await getInt('cash_start_at');
+    if (a == null || t == null) return null;
+    return (amount: a, from: DateTime.fromMillisecondsSinceEpoch(t));
+  }
+
+  Future<void> setCashStart(int amount, DateTime from) async {
+    await setSetting('cash_start_at', '${from.millisecondsSinceEpoch}');
+    await setSetting('cash_start', '$amount');
+  }
+
+  /// Cash in hand: what you had, plus ATM withdrawals, minus cash spending.
+  Future<int?> cashBalance() async {
+    final start = await cashStart();
+    if (start == null) return null;
+    final ids = (await cashAccountIds()).join(',');
+    final from = start.from.millisecondsSinceEpoch;
+    final onCash = ids.isEmpty
+        ? 0
+        : Sqflite.firstIntValue(await _db.rawQuery(
+                "SELECT $_net FROM txns WHERE status='confirmed' AND kind != 'withdraw' AND account_id IN ($ids) AND at >= ?",
+                [from])) ??
+            0;
+    final withdrawn = Sqflite.firstIntValue(await _db.rawQuery(
+            "SELECT COALESCE(SUM(amount),0) FROM txns WHERE status='confirmed' AND kind = 'withdraw' AND at >= ?", [from])) ??
+        0;
+    return start.amount + onCash + withdrawn;
+  }
+
+  /// SQL condition that leaves out cash-account entries when cash is tracked separately.
+  Future<String> _bankOnly() async {
+    if (!await cashSeparate()) return '';
+    final ids = (await cashAccountIds()).join(',');
+    return ids.isEmpty ? '' : ' AND (account_id IS NULL OR account_id NOT IN ($ids))';
+  }
+
+  /// Money you have now (in the bank, or everywhere when cash isn't tracked
+  /// separately): the starting balance plus everything that came in, minus
+  /// everything that went out, plus any adjustments, from the start day on.
   Future<int?> currentBalance() async {
     final start = await balanceStart();
     if (start == null) return null;
+    final from = start.from.millisecondsSinceEpoch;
+    final bankOnly = await _bankOnly();
+    final net = Sqflite.firstIntValue(
+            await _db.rawQuery("SELECT $_net FROM txns WHERE status = 'confirmed' AND at >= ?$bankOnly", [from])) ??
+        0;
+    final adj = Sqflite.firstIntValue(
+            await _db.rawQuery('SELECT COALESCE(SUM(amount),0) FROM adjustments WHERE at >= ?', [from])) ??
+        0;
+    return start.amount + net + adj;
+  }
+
+  // Bank balances & adjustments ---------------------------------------------
+  Future<void> addReading(int accountId, int amount, DateTime at, {int? smsId, String source = 'sms'}) async {
+    await _db.insert('bank_balances',
+        {'account_id': accountId, 'amount': amount, 'at': at.millisecondsSinceEpoch, 'sms_id': smsId, 'source': source},
+        conflictAlgorithm: ConflictAlgorithm.ignore);
+    _changed();
+  }
+
+  /// Latest bank figure for each account.
+  Future<Map<int, BankReading>> latestReadings() async {
+    final rows = await _db.rawQuery('SELECT * FROM bank_balances ORDER BY at, id');
+    final out = <int, BankReading>{};
+    for (final r in rows) {
+      final b = BankReading.fromMap(r);
+      out[b.accountId] = b;
+    }
+    return out;
+  }
+
+  /// What moved in or out of an account after [after] (exclusive).
+  Future<int> accountNetSince(int accountId, DateTime after) async =>
+      Sqflite.firstIntValue(await _db.rawQuery(
+          "SELECT $_net FROM txns WHERE status = 'confirmed' AND account_id = ? AND at > ?",
+          [accountId, after.millisecondsSinceEpoch])) ??
+      0;
+
+  /// Bank accounts with their last bank figure and today's estimate.
+  Future<List<AccountBalance>> accountBalances() async {
+    final readings = await latestReadings();
+    final out = <AccountBalance>[];
+    for (final a in await accounts()) {
+      if (a.type == 'cash') continue;
+      final r = readings[a.id];
+      out.add(AccountBalance(a, r, r == null ? null : r.amount + await accountNetSince(a.id!, r.at)));
+    }
+    return out;
+  }
+
+  Future<List<Adjustment>> adjustments() async =>
+      (await _db.query('adjustments', orderBy: 'at DESC')).map(Adjustment.fromMap).toList();
+
+  Future<void> addAdjustment(int amount, {String? note, int? accountId}) async {
+    await _db.insert('adjustments',
+        {'amount': amount, 'at': DateTime.now().millisecondsSinceEpoch, 'note': note, 'account_id': accountId});
+    _changed();
+  }
+
+  Future<void> deleteAdjustment(int id) async {
+    await _db.delete('adjustments', where: 'id = ?', whereArgs: [id]);
+    _changed();
+  }
+
+  /// Compares Tabs' balance with the bank's latest figures. Null when there is
+  /// nothing to compare yet.
+  Future<BalanceCheck?> balanceCheck() async {
+    final start = await balanceStart();
+    final tabs = await currentBalance();
+    if (start == null || tabs == null) return null;
+    var bank = 0;
+    DateTime? latest;
+    final missing = <Account>[];
+    for (final ab in await accountBalances()) {
+      final r = ab.reading;
+      if (r == null) {
+        final used = Sqflite.firstIntValue(await _db.rawQuery(
+                "SELECT COUNT(*) FROM txns WHERE status='confirmed' AND account_id = ? AND at >= ?",
+                [ab.account.id, start.from.millisecondsSinceEpoch])) ??
+            0;
+        if (used > 0) missing.add(ab.account);
+        continue;
+      }
+      bank += ab.estimate!;
+      if (latest == null || r.at.isAfter(latest)) latest = r.at;
+    }
+    if (latest == null) return null;
+    final d = await _db.rawQuery("SELECT COUNT(*) AS n, $_netOut AS net FROM txns WHERE status = 'draft' AND at >= ?",
+        [start.from.millisecondsSinceEpoch]);
+    return BalanceCheck(tabs, bank, latest, missing, (d.first['n'] as int?) ?? 0, (d.first['net'] as int?) ?? 0);
+  }
+
+  // Reversals -----------------------------------------------------------------
+  /// The payment a reversal / failed-transaction credit refers to.
+  Future<Txn?> findReversible({String? ref, required int amount, required DateTime before}) async {
+    if (ref != null && ref.isNotEmpty) {
+      final r = await _db.query('txns',
+          where: "ref = ? AND kind IN $outKinds AND status IN ('confirmed','draft')", whereArgs: [ref], limit: 1);
+      if (r.isNotEmpty) return Txn.fromMap(r.first);
+    }
+    final w = const Duration(days: 15).inMilliseconds;
+    final r = await _db.query('txns',
+        where: "amount = ? AND kind IN $outKinds AND status IN ('confirmed','draft') AND split_of IS NULL AND at BETWEEN ? AND ?",
+        whereArgs: [amount, before.millisecondsSinceEpoch - w, before.millisecondsSinceEpoch],
+        orderBy: 'at DESC',
+        limit: 1);
+    return r.isEmpty ? null : Txn.fromMap(r.first);
+  }
+
+  /// Takes a payment (and its split parts) out of the books because the bank reversed it.
+  Future<void> markReversed(int id) async {
+    await _db.transaction((tx) async {
+      final parts = await tx.query('txns', columns: ['id'], where: 'split_of = ?', whereArgs: [id]);
+      for (final x in [id, ...parts.map((r) => r['id'] as int)]) {
+        await _removeEffects(tx, x);
+        await tx.update('txns', {'status': 'reversed'}, where: 'id = ?', whereArgs: [x]);
+      }
+    });
+    _changed();
+  }
+
+  // Goals ---------------------------------------------------------------------
+  static const _goalSelect =
+      'SELECT g.*, COALESCE((SELECT SUM(m.amount) FROM goal_moves m WHERE m.goal_id = g.id), 0) AS saved FROM goals g';
+
+  Future<List<Goal>> goals() async =>
+      (await _db.rawQuery('$_goalSelect ORDER BY g.done, g.created_at')).map(Goal.fromMap).toList();
+
+  Future<Goal?> goal(int id) async {
+    final r = await _db.rawQuery('$_goalSelect WHERE g.id = ?', [id]);
+    return r.isEmpty ? null : Goal.fromMap(r.first);
+  }
+
+  Future<int> saveGoal(Goal g) async {
+    int id;
+    if (g.id == null) {
+      id = await _db.insert('goals', g.toMap());
+    } else {
+      await _db.update('goals', g.toMap(), where: 'id = ?', whereArgs: [g.id]);
+      id = g.id!;
+    }
+    _changed();
+    return id;
+  }
+
+  Future<void> deleteGoal(int id) async {
+    await _db.delete('goals', where: 'id = ?', whereArgs: [id]);
+    _changed();
+  }
+
+  Future<List<GoalMove>> goalMoves(int goalId) async =>
+      (await _db.query('goal_moves', where: 'goal_id = ?', whereArgs: [goalId], orderBy: 'at DESC, id DESC'))
+          .map(GoalMove.fromMap)
+          .toList();
+
+  Future<void> addGoalMove(int goalId, int amount, {String? note}) async {
+    await _db.insert('goal_moves',
+        {'goal_id': goalId, 'amount': amount, 'at': DateTime.now().millisecondsSinceEpoch, 'note': note});
+    _changed();
+  }
+
+  Future<void> deleteGoalMove(int id) async {
+    await _db.delete('goal_moves', where: 'id = ?', whereArgs: [id]);
+    _changed();
+  }
+
+  /// Money set aside across goals that aren't finished.
+  Future<int> savedForGoals() async =>
+      Sqflite.firstIntValue(await _db.rawQuery(
+          'SELECT COALESCE(SUM(m.amount),0) FROM goal_moves m JOIN goals g ON g.id = m.goal_id WHERE g.done = 0')) ??
+      0;
+
+  // Today / recap helpers -----------------------------------------------------
+  /// Spending today, counting payments still waiting in Review.
+  Future<int> spentToday() async {
+    final s = dayStart(DateTime.now());
+    return Sqflite.firstIntValue(await _db.rawQuery(
+            "SELECT COALESCE(SUM(amount),0) FROM txns WHERE status IN ('confirmed','draft') AND kind IN $_spendKinds AND at >= ?",
+            [s.millisecondsSinceEpoch])) ??
+        0;
+  }
+
+  /// Most-used categories of a kind over the last [days] days (for notification buttons).
+  Future<List<Category>> topCategories(String kind, {int n = 2, int days = 60}) async {
+    final since = DateTime.now().subtract(Duration(days: days)).millisecondsSinceEpoch;
     final rows = await _db.rawQuery('''
-      SELECT
-        COALESCE(SUM(CASE WHEN kind IN ('income','borrow','repay_in') THEN amount ELSE 0 END), 0) AS money_in,
-        COALESCE(SUM(CASE WHEN kind IN ('expense','lend','repay_out','emi') THEN amount ELSE 0 END), 0) AS money_out
-      FROM txns WHERE status = 'confirmed' AND at >= ?''', [start.from.millisecondsSinceEpoch]);
-    final r = rows.first;
-    return start.amount + ((r['money_in'] as int?) ?? 0) - ((r['money_out'] as int?) ?? 0);
+      SELECT c.*, COUNT(t.id) AS uses FROM categories c
+      LEFT JOIN txns t ON t.category_id = c.id AND t.status = 'confirmed' AND t.at >= ?
+      WHERE c.kind = ? GROUP BY c.id ORDER BY uses DESC, c.id LIMIT ?''', [since, kind, n]);
+    return rows.map(Category.fromMap).toList();
+  }
+
+  /// The biggest single payment in a period.
+  Future<Txn?> biggestSpend(DateTime start, DateTime end) async {
+    final r = await _db.query('txns',
+        where: "status='confirmed' AND kind IN $_spendKinds AND at >= ? AND at < ?",
+        whereArgs: [start.millisecondsSinceEpoch, end.millisecondsSinceEpoch],
+        orderBy: 'amount DESC',
+        limit: 1);
+    return r.isEmpty ? null : Txn.fromMap(r.first);
+  }
+
+  Future<int> spendCount(DateTime start, DateTime end) async =>
+      Sqflite.firstIntValue(await _db.rawQuery(
+          "SELECT COUNT(*) FROM txns WHERE status='confirmed' AND kind IN $_spendKinds AND at >= ? AND at < ?",
+          [start.millisecondsSinceEpoch, end.millisecondsSinceEpoch])) ??
+      0;
+
+  Future<int?> smsRowId(int androidId) async {
+    final r = await _db.query('sms', columns: ['id'], where: 'android_id = ?', whereArgs: [androidId]);
+    return r.isEmpty ? null : r.first['id'] as int;
   }
 
   // ---------------------------------------------------------------- spending stats
@@ -705,7 +968,7 @@ class Repo {
       final r = await _db.query('txns', columns: ['id'], where: 'ref = ?', whereArgs: [ref]);
       if (r.isNotEmpty) return true;
     }
-    final kinds = out ? "('expense','lend','repay_out','emi')" : "('income','borrow','repay_in')";
+    final kinds = out ? outKinds : inKinds;
     final w = const Duration(minutes: 3).inMilliseconds;
     final r = await _db.rawQuery(
         "SELECT id FROM txns WHERE source = 'sms' AND amount = ? AND kind IN $kinds AND at BETWEEN ? AND ?",

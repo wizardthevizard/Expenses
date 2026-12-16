@@ -9,8 +9,9 @@ class TxnKind {
   static const repayIn = 'repay_in'; // someone paid me back
   static const repayOut = 'repay_out'; // I paid someone back
   static const emi = 'emi'; // loan instalment paid (or received for given loans)
+  static const withdraw = 'withdraw'; // bank -> cash in hand (ATM); not spending
 
-  static const all = [expense, income, lend, borrow, repayIn, repayOut, emi];
+  static const all = [expense, income, lend, borrow, repayIn, repayOut, emi, withdraw];
 
   static String label(String k) => switch (k) {
         expense => 'Expense',
@@ -20,11 +21,12 @@ class TxnKind {
         repayIn => 'Got back',
         repayOut => 'Paid back',
         emi => 'Loan EMI',
+        withdraw => 'Cash withdrawal',
         _ => k,
       };
 
   /// Money leaving my pocket.
-  static bool isOut(String k) => k == expense || k == lend || k == repayOut || k == emi;
+  static bool isOut(String k) => k == expense || k == lend || k == repayOut || k == emi || k == withdraw;
   static bool needsPerson(String k) => k == lend || k == borrow || k == repayIn || k == repayOut;
 }
 
@@ -591,4 +593,107 @@ class Recurring {
       };
 
   static String everyLabel(String e) => switch (e) { 'weekly' => 'Every week', 'yearly' => 'Every year', _ => 'Every month' };
+}
+
+/// A balance the bank reported in an SMS (or that the user typed in).
+class BankReading {
+  final int accountId;
+  final int amount;
+  final DateTime at;
+  final String source; // sms | manual
+  const BankReading(this.accountId, this.amount, this.at, this.source);
+  factory BankReading.fromMap(Map<String, Object?> m) => BankReading(m['account_id'] as int, m['amount'] as int,
+      DateTime.fromMillisecondsSinceEpoch(m['at'] as int), m['source'] as String? ?? 'sms');
+}
+
+/// One account's balance: the bank's last figure plus what moved since.
+class AccountBalance {
+  final Account account;
+  final BankReading? reading;
+  final int? estimate;
+  const AccountBalance(this.account, this.reading, this.estimate);
+}
+
+/// A one-off correction so Tabs' balance matches the bank.
+class Adjustment {
+  final int? id;
+  final int amount; // signed paise
+  final DateTime at;
+  final String? note;
+  const Adjustment({this.id, required this.amount, required this.at, this.note});
+  factory Adjustment.fromMap(Map<String, Object?> m) => Adjustment(
+      id: m['id'] as int?,
+      amount: m['amount'] as int,
+      at: DateTime.fromMillisecondsSinceEpoch(m['at'] as int),
+      note: m['note'] as String?);
+}
+
+/// Result of comparing Tabs' balance with what the bank last said.
+class BalanceCheck {
+  final int tabs;
+  final int bank;
+  final DateTime bankAt;
+  final List<Account> missing; // accounts with entries but no bank figure yet
+  final int draftCount;
+  final int draftNetOut; // money out minus money in, still waiting in Review
+  const BalanceCheck(this.tabs, this.bank, this.bankAt, this.missing, this.draftCount, this.draftNetOut);
+  int get diff => tabs - bank;
+  bool get matches => diff.abs() < 100;
+  bool get reviewExplains => draftCount > 0 && (diff - draftNetOut).abs() < 100;
+}
+
+class Goal {
+  final int? id;
+  final String name;
+  final int target;
+  final DateTime? deadline;
+  final DateTime createdAt;
+  final bool done;
+  final int saved;
+  const Goal({this.id, required this.name, required this.target, this.deadline, required this.createdAt, this.done = false, this.saved = 0});
+
+  factory Goal.fromMap(Map<String, Object?> m) => Goal(
+        id: m['id'] as int?,
+        name: m['name'] as String,
+        target: m['target'] as int,
+        deadline: m['deadline'] == null ? null : DateTime.fromMillisecondsSinceEpoch(m['deadline'] as int),
+        createdAt: DateTime.fromMillisecondsSinceEpoch(m['created_at'] as int),
+        done: (m['done'] as int? ?? 0) == 1,
+        saved: (m['saved'] as int?) ?? 0,
+      );
+
+  Map<String, Object?> toMap() => {
+        if (id != null) 'id': id,
+        'name': name,
+        'target': target,
+        'deadline': deadline?.millisecondsSinceEpoch,
+        'created_at': createdAt.millisecondsSinceEpoch,
+        'done': done ? 1 : 0,
+      };
+
+  int get left => target - saved < 0 ? 0 : target - saved;
+  double get progress => target <= 0 ? 0 : (saved / target).clamp(0, 1).toDouble();
+
+  /// How much to put away each month to reach the target by the deadline.
+  int? perMonth(DateTime now) {
+    final d = deadline;
+    if (d == null || left == 0) return null;
+    final months = (d.year - now.year) * 12 + d.month - now.month + (d.day >= now.day ? 1 : 0);
+    return months <= 0 ? left : (left / months).ceil();
+  }
+}
+
+class GoalMove {
+  final int? id;
+  final int goalId;
+  final int amount; // + added, - taken out
+  final DateTime at;
+  final String? note;
+  const GoalMove({this.id, required this.goalId, required this.amount, required this.at, this.note});
+  factory GoalMove.fromMap(Map<String, Object?> m) => GoalMove(
+      id: m['id'] as int?,
+      goalId: m['goal_id'] as int,
+      amount: m['amount'] as int,
+      at: DateTime.fromMillisecondsSinceEpoch(m['at'] as int),
+      note: m['note'] as String?);
 }

@@ -33,3 +33,12 @@ A split creates separate expense rows (one per part) on the same date and accoun
 ## Migrations
 
 `AppDb.version` increases with each schema change; `onUpgrade` in `db.dart` applies the steps in order.
+
+## Version 6 (v0.1.17)
+
+- `bank_balances(account_id, amount, at, sms_id UNIQUE, source)` — every "Avl Bal" a bank SMS reports (or a figure typed in). An account's balance now = its latest reading + confirmed entries on it after that moment.
+- `adjustments(amount signed, at, note, account_id)` — "Match bank" corrections. Counted in the overall balance only, never in spending.
+- `goals(name, target, deadline, created_at, done)` + `goal_moves(goal_id, amount signed, at)` — savings goals; money set aside on paper.
+- `txns.kind = 'withdraw'` — ATM cash withdrawal (bank → cash in hand), only when "Track cash separately" is on. Not spending.
+- `txns.status = 'reversed'` — a payment the bank reversed (failed UPI etc.). Left out of every total.
+- Categories added: Doctor (`doctor`), Medicines (`medicine`).

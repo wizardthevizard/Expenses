@@ -138,6 +138,36 @@ void main() {
     expect(SmsParser.isBankFee('Sent Rs.250.00 From HDFC Bank A/C *1234 To RAHUL K On 05/12/26 Ref 412345678901'), isFalse);
   });
 
+  test('available balance in bank SMS', () {
+    expect(SmsParser.balance('Rs.250.00 debited from A/c XX1234 to VPA a@okaxis. Avl Bal: INR 10,806.29 -HDFC Bank'), 1080629);
+    expect(SmsParser.balance('INR 500 credited to A/c no. XX5678. Avl bal Rs.1234.5. -SBI'), 123450);
+    expect(SmsParser.balance('Your a/c XX9999 debited Rs 100. Available Balance: Rs 2,000.00 Axis Bank'), 200000);
+    expect(SmsParser.balance('Rs.590 debited towards Non Maintenance of Min Avg Bal charges'), isNull);
+    expect(SmsParser.balance('Avl Bal: -INR 50.00'), -5000);
+    expect(SmsParser.accountDigits('Avl Bal for A/c XX1234 is Rs 10'), '1234');
+  });
+
+  test('reversals and refunds', () {
+    final r = SmsParser.parseReversal('VM-HDFCBK',
+        'Rs.500.00 credited back to your A/c XX1234 for failed UPI txn Ref 412345678901. -HDFC Bank');
+    expect(r, isNotNull);
+    expect(r!.amount, 50000);
+    expect(r.ref, '412345678901');
+    expect(SmsParser.parseReversal('VM-SBIUPI', 'Your txn of Rs 200 was reversed to A/c X4321 on 05-12-26'), isNotNull);
+    expect(SmsParser.parseReversal('VM-SBIUPI', 'Txn failed. Amount Rs 200 will be refunded within 5 working days'), isNull);
+    expect(SmsParser.parseReversal('VM-HDFCBK', 'Rs.250.00 debited from A/c XX1234 to VPA a@okaxis'), isNull);
+    expect(SmsParser.isRefund('Refund of Rs 299 from AMAZON credited to your A/c XX1234'), isTrue);
+  });
+
+  test('ATM withdrawals and medical payees', () {
+    expect(SmsParser.isAtmWithdrawal('Rs.2000 withdrawn at HDFC ATM from A/c XX1234'), isTrue);
+    expect(SmsParser.isAtmWithdrawal('Rs.250.00 debited from A/c XX1234 to VPA a@okaxis'), isFalse);
+    expect(SmsParser.medicalHint('APOLLO PHARMACY'), 'medicine');
+    expect(SmsParser.medicalHint('MedPlus Kacharam'), 'medicine');
+    expect(SmsParser.medicalHint('Sri Sai Clinic'), 'doctor');
+    expect(SmsParser.medicalHint('Swiggy'), isNull);
+  });
+
   test('sender header normalisation', () {
     expect(SmsParser.header('VM-HDFCBK-S'), 'HDFCBK');
     expect(SmsParser.header('JD-SBIUPI'), 'SBIUPI');

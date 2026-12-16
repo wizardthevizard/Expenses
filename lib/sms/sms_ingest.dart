@@ -45,7 +45,69 @@ class SmsIngest {
 
   /// Parses and stores one SMS. Returns true if a transaction was created.
   static Future<bool> ingestOne(RawSms m) async {
+    final created = await _ingest(m);
+    await _recordReading(m.sender, m.body, m.at, await Repo.i.smsRowId(m.id));
+    return created;
+  }
+
+  /// Saves the "Avl Bal" figure a bank SMS carries, for the balance check.
+  static Future<void> _recordReading(String sender, String body, DateTime at, int? smsId) async {
+    if (smsId == null || !SmsParser.isBusinessSender(sender)) return;
+    final bank = SmsParser.bankFor(sender, body);
+    if (bank == null) return;
+    final bal = SmsParser.balance(body);
+    final digits = SmsParser.accountDigits(body);
+    if (bal == null || digits == null) return;
+    if (RegExp(r'credit card|\bcard\b.*\blimit\b', caseSensitive: false).hasMatch(body)) return;
+    final account = await Repo.i.accountForSms(bank, digits);
+    if (account == null) return;
+    await Repo.i.addReading(account, bal, at, smsId: smsId);
+  }
+
+  /// One-time pass that pulls bank balances out of SMS already stored.
+  static Future<void> backfillReadings() async {
+    const key = 'readings_v6_done';
+    if (await Repo.i.getBool(key)) return;
+    for (final sms in await Repo.i.storedSms()) {
+      if (sms.body.isEmpty) continue;
+      await _recordReading(sms.sender, sms.body, sms.receivedAt, sms.id);
+    }
+    await Repo.i.setBool(key, true);
+  }
+
+  static Future<bool> _ingest(RawSms m) async {
     final repo = Repo.i;
+
+    // A failed or reversed payment coming back: undo the original instead of
+    // counting the money as income.
+    final rev = SmsParser.parseReversal(m.sender, m.body);
+    if (rev != null) {
+      final orig = await repo.findReversible(ref: rev.ref, amount: rev.amount, before: m.at);
+      if (orig != null) {
+        await repo.insertSms(m.id, m.sender, m.body, m.at, 'reversal');
+        if (orig.status == 'draft') {
+          await repo.deleteTxn(orig.id!);
+        } else {
+          await repo.markReversed(orig.id!);
+        }
+        await Native.notify(
+          8000 + (orig.id! % 1000),
+          '${inr(orig.amount)} came back',
+          'The bank reversed your payment${orig.counterparty == null ? '' : ' to ${orig.counterparty}'}. '
+              "Tabs took it out of your spending, so your balance stays right.",
+        );
+        repo.notifyChanged();
+        return false;
+      }
+      // No matching payment: keep it as a refund.
+      final smsId = await repo.insertSms(m.id, m.sender, m.body, m.at, 'parsed');
+      if (smsId == null) return false;
+      final draft = await suggest(rev, m.at, smsId);
+      await repo.addTxn(draft.txn.copyWith(
+          kind: TxnKind.income, status: 'confirmed', categoryId: await repo.categoryIdByIcon('refund'), note: 'Reversed / refunded'));
+      return true;
+    }
+
     final parsed = SmsParser.parse(m.sender, m.body);
     if (parsed == null) {
       final mandate = SmsParser.parseMandate(m.sender, m.body);
@@ -68,6 +130,7 @@ class SmsIngest {
     if (smsId == null) return false;
 
     var draft = await suggest(parsed, m.at, smsId);
+    final cashSeparate = await repo.cashSeparate();
     // Bank fees and fines (e.g. low minimum balance): logged straight away, no review.
     if (parsed.isDebit && SmsParser.isBankFee(m.body)) {
       draft = (
@@ -79,12 +142,32 @@ class SmsIngest {
         ),
         ruleId: null,
       );
+    } else if (parsed.isDebit && cashSeparate && SmsParser.isAtmWithdrawal(m.body)) {
+      // ATM: money moves from the bank to cash in hand; it isn't spending.
+      draft = (
+        txn: draft.txn.copyWith(
+            kind: TxnKind.withdraw, status: 'confirmed', note: 'ATM withdrawal',
+            clearCategory: true, clearPerson: true, clearFor: true, clearRecover: true, clearLoan: true),
+        ruleId: null,
+      );
+    } else if (!parsed.isDebit && SmsParser.isRefund(m.body) && draft.ruleId == null) {
+      draft = (
+        txn: draft.txn.copyWith(kind: TxnKind.income, status: 'confirmed', categoryId: await repo.categoryIdByIcon('refund'), note: 'Refund'),
+        ruleId: null,
+      );
     } else
     // Subscription / AutoPay charges: logged straight away and listed under AutoPay.
     if (draft.ruleId == null && parsed.isDebit && draft.txn.kind == TxnKind.expense &&
         Subs.isSubscription(parsed.counterparty, m.body, knownKeys: await repo.mandateKeys())) {
       draft = (txn: draft.txn.copyWith(status: 'confirmed', categoryId: await repo.subscriptionsCategoryId()), ruleId: null);
       await trackAutoPay(parsed.counterparty ?? 'Subscription', parsed.amount, m.at);
+    }
+    // A category picked from the notification's buttons while the app was closed.
+    if (draft.txn.status == 'draft' && (draft.txn.kind == TxnKind.expense || draft.txn.kind == TxnKind.income)) {
+      final pick = await Native.takePick(javaHash(m.body));
+      if (pick != null && (await repo.categoriesById()).containsKey(pick)) {
+        draft = (txn: draft.txn.copyWith(categoryId: pick, status: 'confirmed'), ruleId: draft.ruleId);
+      }
     }
     await repo.addTxn(draft.txn);
     if (draft.ruleId != null) await repo.bumpRule(draft.ruleId!);
@@ -203,6 +286,12 @@ class SmsIngest {
           break;
         }
       }
+    }
+
+    // Doctors and pharmacies.
+    if (categoryId == null && kind == TxnKind.expense) {
+      final hint = SmsParser.medicalHint('${p.counterparty ?? ''} ${p.vpa ?? ''}'.trim());
+      if (hint != null) categoryId = await repo.categoryIdByIcon(hint);
     }
 
     // "Bought for X -> recover from Y" rule lives on the person.

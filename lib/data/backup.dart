@@ -7,7 +7,7 @@ import 'repo.dart';
 
 /// Whole-database export/import as JSON (encrypted on the Kotlin side).
 class Backup {
-  static const tables = ['settings', 'people', 'accounts', 'categories', 'sms', 'loans', 'txns', 'dues', 'settlements', 'rules', 'recurring'];
+  static const tables = ['settings', 'people', 'accounts', 'categories', 'sms', 'loans', 'txns', 'dues', 'settlements', 'rules', 'recurring', 'adjustments', 'bank_balances', 'goals', 'goal_moves'];
 
   static Future<String> exportJson() async {
     final db = AppDb.instance.db;

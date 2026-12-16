@@ -174,6 +174,73 @@ class SmsParser {
     return 'Bank charges';
   }
 
+  // ---------------------------------------------------------------- balances
+  static final _availBal = RegExp(
+      r'(?:avl\.?|avbl\.?|avail(?:able)?|clr\.?|clear|ledger|a/c|acct)\s*\.?\s*bal(?:ance)?\.?\s*(?:is|:|-|of|as on [0-9a-z/\-: ]{2,20}?)?\s*:?\s*(-)?\s*(?:inr|rs\.?|₹)\s*[:.]?\s*(-)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)',
+      caseSensitive: false);
+
+  /// The account balance a bank SMS reports ("Avl Bal: INR 10,806.29"), in paise.
+  static int? balance(String body) {
+    final m = _availBal.firstMatch(body);
+    if (m == null) return null;
+    final v = _toPaise(m.group(3)!);
+    if (v == null) return null;
+    return (m.group(1) != null || m.group(2) != null) ? -v : v;
+  }
+
+  /// Account digits mentioned in an SMS (last or first four).
+  static String? accountDigits(String body) =>
+      _last4Masked.firstMatch(body)?.group(1) ?? _first4Masked.firstMatch(body)?.group(1) ?? _last4Plain.firstMatch(body)?.group(1);
+
+  // ---------------------------------------------------------------- reversals, refunds, ATM
+  static final _reversal = RegExp(
+      r'revers(ed|al)|credited back|refunded back|amount (has been )?refunded|money (has been )?returned|'
+      r'(failed|unsuccessful|declined)[^.]{0,80}(credited|refunded|returned)|(credited|refunded|returned)[^.]{0,80}(failed|unsuccessful|declined)',
+      caseSensitive: false);
+  static final _future = RegExp(r'will be|shall be|within \d+|in \d+ (working )?days|may take', caseSensitive: false);
+
+  /// A credit that undoes an earlier payment (failed UPI, reversed card swipe…).
+  /// Returns the credit, or null if the SMS isn't a completed reversal.
+  static ParsedSms? parseReversal(String sender, String body) {
+    if (!isBusinessSender(sender)) return null;
+    final text = body.replaceAll('\r', '');
+    if (!_reversal.hasMatch(text) || _future.hasMatch(text)) return null;
+    if (RegExp(r'\b(otp|one[\s-]?time password)\b', caseSensitive: false).hasMatch(text)) return null;
+    final amount = _amount(text);
+    if (amount == null || amount <= 0) return null;
+    String? ref = _upiPath.firstMatch(text)?.group(1) ?? _ref.firstMatch(text)?.group(1);
+    return ParsedSms(
+      amount: amount,
+      isDebit: false,
+      bank: bankFor(sender, text),
+      last4: accountDigits(text),
+      ref: ref,
+      counterparty: null,
+    );
+  }
+
+  /// A merchant refund ("Refund of Rs 299 from Amazon credited").
+  static bool isRefund(String body) => RegExp(r'\brefund', caseSensitive: false).hasMatch(body);
+
+  /// Cash taken out at an ATM.
+  static bool isAtmWithdrawal(String body) => RegExp(
+          r'\batm\b|cash withdrawal|cash wdl|\bnwd\b|withdrawn at|atm wdl|cash at',
+          caseSensitive: false)
+      .hasMatch(body);
+
+  /// Category hint for doctors and pharmacies, from who was paid.
+  static String? medicalHint(String? counterparty) {
+    final c = (counterparty ?? '').toLowerCase();
+    if (c.isEmpty) return null;
+    if (RegExp(r'pharm|medplus|netmeds|1mg|chemist|drug|medicos|medicals?\b|apollo ?pharmacy|wellness forever').hasMatch(c)) {
+      return 'medicine';
+    }
+    if (RegExp(r'hospital|clinic|practo|diagnostic|labs?\b|\bdr\.? |doctor|dental|nursing home|healthcare').hasMatch(c)) {
+      return 'doctor';
+    }
+    return null;
+  }
+
   /// Normalised sender header: "VM-HDFCBK-S" -> "HDFCBK".
   static String header(String sender) {
     var s = sender.toUpperCase().trim();

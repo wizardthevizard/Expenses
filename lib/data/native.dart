@@ -25,6 +25,9 @@ class Native {
   /// Fires when the home-screen widget's "+" is tapped.
   static final StreamController<void> openAdd = StreamController<void>.broadcast();
 
+  /// Fires when a notification asks to open a screen (e.g. "recap").
+  static final StreamController<String> openTarget = StreamController<String>.broadcast();
+
   static void init() {
     _ch.setMethodCallHandler((call) async {
       switch (call.method) {
@@ -34,6 +37,8 @@ class Native {
           openReview.add(null);
         case 'openAdd':
           openAdd.add(null);
+        case 'openTarget':
+          if (call.arguments is String) openTarget.add(call.arguments as String);
       }
       return null;
     });
@@ -73,6 +78,25 @@ class Native {
   static Future<bool> launchedForReview() async => (await _call<bool>('launchedForReview')) ?? false;
 
   static Future<bool> launchedForAdd() async => (await _call<bool>('launchedForAdd')) ?? false;
+
+  /// Screen a notification asked for when it launched the app ("recap"), if any.
+  static Future<String?> launchedTarget() => _call<String>('launchedTarget');
+
+  /// The category picked from a payment notification's buttons for the SMS
+  /// with this [key] (see javaHash). Removes it once read.
+  static Future<int?> takePick(String key) => _call<int>('takePick', {'key': key});
+
+  /// Categories offered as buttons on payment notifications. JSON lists of {id, name}.
+  static Future<void> setQuickCats(String outJson, String inJson) =>
+      _call('setQuickCats', {'out': outJson, 'in': inJson});
+
+  /// Spending-alert limits (paise, 0 = off) and today's spend so far.
+  static Future<void> syncAlerts({required int daily, required int big, required String day, required int spent}) =>
+      _call('syncAlerts', {'daily': daily, 'big': big, 'day': day, 'spent': spent});
+
+  /// Posts a notification now. [open] names a screen to open when tapped.
+  static Future<void> notify(int id, String title, String text, {String? open}) =>
+      _call('notify', {'id': id, 'title': title, 'text': text, 'open': open});
 
   /// Updates the home-screen widget text.
   static Future<void> updateWidget(String amount, String label) =>

@@ -69,15 +69,19 @@ object Reminders {
         if (nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_DEFAULT))
         }
-        val open = Intent(ctx, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-        val pi = PendingIntent.getActivity(ctx, 3, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val id = o.optString("id")
             if (id.isEmpty() || done.contains(id) || o.optLong("at") > now + 60_000L) continue
             if (canPost) {
+                val target = o.optString("open", "")
+                val open = Intent(ctx, MainActivity::class.java).apply {
+                    if (target.isNotEmpty()) putExtra("openTarget", target)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                val pi = PendingIntent.getActivity(
+                    ctx, 3 + (id.hashCode() and 0xffff), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
                 val n = Notification.Builder(ctx, CHANNEL)
                     .setSmallIcon(R.drawable.ic_stat_tabs)
                     .setContentTitle(o.optString("title"))

@@ -98,6 +98,8 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
     final loans = await r.loans();
     final bal = await r.balances();
     final sms = await r.sms(widget.existing?.smsId);
+    final cashSeparate = await r.cashSeparate();
+    final lastAccount = await r.getInt('last_account');
     final existingParts = widget.existing?.id == null ? <Txn>[] : await r.splitParts(widget.existing!.id!);
     final parent = widget.existing?.splitOf == null ? null : await r.txn(widget.existing!.splitOf!);
     if (!mounted) return;
@@ -120,6 +122,8 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
         final total = (widget.existing?.amount ?? 0) + existingParts.fold<int>(0, (a, x) => a + x.amount);
         _amount.text = (total / 100).toStringAsFixed(total % 100 == 0 ? 0 : 2);
       }
+      _cashSeparate = cashSeparate;
+      if (_accountId == null && lastAccount != null && accounts.any((a) => a.id == lastAccount)) _accountId = lastAccount;
       _accountId ??= accounts.isNotEmpty ? accounts.first.id : null;
       _ready = true;
       _parent = parent;
@@ -145,7 +149,9 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
         TxnKind.repayIn,
         TxnKind.repayOut,
         TxnKind.emi,
+        if (_cashSeparate || _kind == TxnKind.withdraw) TxnKind.withdraw,
       ];
+  bool _cashSeparate = false;
 
   String _personLabel() => switch (_kind) {
         TxnKind.lend => 'Lent to',
@@ -254,6 +260,7 @@ class _AddTxnScreenState extends State<AddTxnScreen> {
       parentId = base!.id!;
     }
     if (_kind == TxnKind.expense) await Repo.i.replaceSplitParts(parentId, children);
+    if (_accountId != null && base?.id == null) await Repo.i.setSetting('last_account', '$_accountId');
     if (_isDraft && _remember) await SmsIngest.remember(t, autoConfirm: _autoConfirm);
     if (!mounted) return;
     HapticFeedback.lightImpact();
