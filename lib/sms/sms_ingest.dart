@@ -68,6 +68,18 @@ class SmsIngest {
     if (smsId == null) return false;
 
     var draft = await suggest(parsed, m.at, smsId);
+    // Bank fees and fines (e.g. low minimum balance): logged straight away, no review.
+    if (parsed.isDebit && SmsParser.isBankFee(m.body)) {
+      draft = (
+        txn: draft.txn.copyWith(
+          kind: TxnKind.expense,
+          status: 'confirmed',
+          categoryId: await repo.categoryIdByIcon('fees'),
+          note: SmsParser.feeLabel(m.body),
+        ),
+        ruleId: null,
+      );
+    } else
     // Subscription / AutoPay charges: logged straight away and listed under AutoPay.
     if (draft.ruleId == null && parsed.isDebit && draft.txn.kind == TxnKind.expense &&
         Subs.isSubscription(parsed.counterparty, m.body, knownKeys: await repo.mandateKeys())) {
@@ -113,9 +125,15 @@ class SmsIngest {
     var n = 0;
     final keys = await repo.mandateKeys();
     final cat = await repo.subscriptionsCategoryId();
+    final fees = await repo.categoryIdByIcon('fees');
     for (final t in await repo.drafts()) {
       if (t.kind != TxnKind.expense || t.smsId == null) continue;
       final sms = await repo.sms(t.smsId);
+      if (sms != null && SmsParser.isBankFee(sms.body)) {
+        await repo.updateTxn(t.copyWith(status: 'confirmed', categoryId: fees, note: SmsParser.feeLabel(sms.body)));
+        n++;
+        continue;
+      }
       if (sms == null || !Subs.isSubscription(t.counterparty, sms.body, knownKeys: keys)) continue;
       await repo.updateTxn(t.copyWith(status: 'confirmed', categoryId: t.categoryId ?? cat));
       await trackAutoPay(t.counterparty ?? 'Subscription', t.amount, t.at);

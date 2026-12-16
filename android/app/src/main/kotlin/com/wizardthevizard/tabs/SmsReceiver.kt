@@ -25,6 +25,8 @@ class SmsReceiver : BroadcastReceiver() {
         private val credit = Regex("(?i)\\b(credited|received|deposited|refund)\\b")
         private val skip = Regex("(?i)\\b(otp|one time password|will be debited|is due|due on|requested|offer|pre-?approved)\\b")
         private val phone = Regex("^\\+?[0-9 ]{7,}$")
+        private val minBal = Regex("(?i)non[\\s-]*maint|min(imum)?\\.?\\s*(avg\\.?|average|monthly|quarterly)?\\s*bal|\\bm\\.?a\\.?b\\b|\\ba\\.?m\\.?b\\b|\\baqb\\b")
+        private val fee = Regex("(?i)penal(ty)?|service charge|sms (alert )?charge|annual (maintenance )?fee|bounce charge|return charge|gst on|\\bchgs?\\b|charges? (debited|levied|deducted|recovered|applied)|levied|\\bfine\\b")
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -46,7 +48,9 @@ class SmsReceiver : BroadcastReceiver() {
 
         val prefs = context.getSharedPreferences("tabs", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("notify", true)) return
-        if (MainActivity.channel != null) return // app is open; it will show the entry itself
+        val isFee = isDebit && (minBal.containsMatchIn(body) || fee.containsMatchIn(body))
+        // Bank fines are logged without review, so always tell the user about them.
+        if (MainActivity.channel != null && !isFee) return // app is open; it will show the entry itself
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
@@ -64,11 +68,17 @@ class SmsReceiver : BroadcastReceiver() {
         val pi = PendingIntent.getActivity(
             context, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        val title = if (isDebit) "₹$amount went out" else "₹$amount came in"
+        val title = when {
+            isFee && minBal.containsMatchIn(body) -> "Minimum balance fine: ₹$amount"
+            isFee -> "Bank charged you ₹$amount"
+            isDebit -> "₹$amount went out"
+            else -> "₹$amount came in"
+        }
+        val text = if (isFee) "Logged in Tabs automatically under Bank charges & fines." else "Tap to check and categorise it in Tabs"
         val n = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_tabs)
             .setContentTitle(title)
-            .setContentText("Tap to check and categorise it in Tabs")
+            .setContentText(text)
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()

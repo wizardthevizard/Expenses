@@ -125,6 +125,19 @@ void main() {
     }
   });
 
+  test('bank fees and fines', () {
+    const mab = 'Rs.590.00 debited from A/c XX1234 on 05-12-26 towards Non Maintenance of Min Avg Bal charges. -HDFC Bank';
+    final p = SmsParser.parse('VM-HDFCBK', mab);
+    expect(p, isNotNull);
+    expect(p!.amount, 59000);
+    expect(SmsParser.isBankFee(mab), isTrue);
+    expect(SmsParser.feeLabel(mab), 'Minimum balance fine');
+    const sms = 'Your A/c XX1234 is debited with INR 17.70 on 05-12-26 towards SMS Alert charges. -SBI';
+    expect(SmsParser.isBankFee(sms), isTrue);
+    expect(SmsParser.feeLabel(sms), 'SMS alert charges');
+    expect(SmsParser.isBankFee('Sent Rs.250.00 From HDFC Bank A/C *1234 To RAHUL K On 05/12/26 Ref 412345678901'), isFalse);
+  });
+
   test('sender header normalisation', () {
     expect(SmsParser.header('VM-HDFCBK-S'), 'HDFCBK');
     expect(SmsParser.header('JD-SBIUPI'), 'SBIUPI');

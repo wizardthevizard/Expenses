@@ -152,6 +152,28 @@ class SmsParser {
     return ParsedMandate(merchant, _amount(text), action);
   }
 
+  static final _minBalFee = RegExp(
+      r'non[\s-]*maint|min(imum)?\.?\s*(avg\.?|average|monthly|quarterly)?\s*bal|\bm\.?a\.?b\b|\ba\.?m\.?b\b|\baqb\b|average (monthly|quarterly) balance|insufficient (balance|bal) charge',
+      caseSensitive: false);
+  static final _otherFee = RegExp(
+      r'penal(ty)?|service charge|sms (alert )?charge|annual (maintenance )?fee|\bamc\b|card (annual|issuance|replacement) fee|'
+      r'(cheque|chq|ecs|ach|nach|emi|mandate) (return|bounce|dishonou?r)|bounce charge|return charge|gst on|\bchgs?\b|'
+      r'charges? (debited|levied|deducted|recovered|applied)|levied|\bfine\b',
+      caseSensitive: false);
+
+  /// True for a bank fee or fine (low minimum balance, SMS charges, bounce charges…).
+  static bool isBankFee(String body) => _minBalFee.hasMatch(body) || _otherFee.hasMatch(body);
+
+  static String feeLabel(String body) {
+    if (_minBalFee.hasMatch(body)) return 'Minimum balance fine';
+    final l = body.toLowerCase();
+    if (l.contains('sms')) return 'SMS alert charges';
+    if (RegExp(r'return|bounce|dishono').hasMatch(l)) return 'Bounce charges';
+    if (l.contains('annual') || l.contains('amc')) return 'Annual fee';
+    if (l.contains('gst')) return 'GST on bank charges';
+    return 'Bank charges';
+  }
+
   /// Normalised sender header: "VM-HDFCBK-S" -> "HDFCBK".
   static String header(String sender) {
     var s = sender.toUpperCase().trim();

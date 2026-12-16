@@ -6,7 +6,7 @@ class AppDb {
   AppDb._();
   static final AppDb instance = AppDb._();
 
-  static const version = 4;
+  static const version = 5;
   Database? _db;
 
   Database get db {
@@ -53,6 +53,10 @@ class AppDb {
             final exists = await db.query('categories', where: 'name = ? COLLATE NOCASE', whereArgs: [c[0]]);
             if (exists.isEmpty) await db.insert('categories', {'name': c[0], 'kind': 'expense', 'icon': c[1]});
           }
+        }
+        if (oldV < 5) {
+          final exists = await db.query('categories', where: "icon = 'fees'");
+          if (exists.isEmpty) await db.insert('categories', {'name': 'Bank charges & fines', 'kind': 'expense', 'icon': 'fees'});
         }
       },
     );
@@ -218,6 +222,7 @@ class AppDb {
     ['Printing & photos', 'print'],
     ['Subscriptions', 'subscriptions'],
     ['Personal care', 'care'],
+    ['Bank charges & fines', 'fees'],
     ['Other', 'other'],
   ];
   static const incomeCategories = [

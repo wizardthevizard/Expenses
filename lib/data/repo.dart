@@ -340,6 +340,31 @@ class Repo {
         .toList();
   }
 
+  /// Spending in a period for one category (or uncategorised), or done for one person.
+  Future<List<Txn>> spendingFiltered(DateTime start, DateTime end,
+      {int? categoryId, bool uncategorised = false, int? forPersonId}) async {
+    final where = StringBuffer("status = 'confirmed' AND kind IN ('expense','emi') AND at >= ? AND at < ?");
+    final args = <Object?>[start.millisecondsSinceEpoch, end.millisecondsSinceEpoch];
+    if (uncategorised) {
+      where.write(' AND category_id IS NULL');
+    } else if (categoryId != null) {
+      where.write(' AND category_id = ?');
+      args.add(categoryId);
+    }
+    if (forPersonId != null) {
+      where.write(' AND for_person_id = ?');
+      args.add(forPersonId);
+    }
+    return (await _db.query('txns', where: where.toString(), whereArgs: args, orderBy: 'at DESC, id DESC'))
+        .map(Txn.fromMap)
+        .toList();
+  }
+
+  Future<int?> categoryIdByIcon(String icon) async {
+    final r = await _db.query('categories', columns: ['id'], where: 'icon = ?', whereArgs: [icon], limit: 1);
+    return r.isEmpty ? null : r.first['id'] as int;
+  }
+
   Future<List<Txn>> drafts() async =>
       (await _db.query('txns', where: "status = 'draft'", orderBy: 'at DESC')).map(Txn.fromMap).toList();
 

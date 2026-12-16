@@ -28,6 +28,7 @@ const categoryIcons = <String, IconData>{
   'print': Icons.print_outlined,
   'subscriptions': Icons.subscriptions_outlined,
   'care': Icons.spa_outlined,
+  'fees': Icons.gavel_outlined,
   'wallet': Icons.account_balance_wallet_outlined,
   'salary': Icons.work_outline,
   'refund': Icons.undo_outlined,
@@ -629,7 +630,8 @@ class ShareBar extends StatelessWidget {
   final int max;
   final Widget? leading;
   final int? budget; // when set, the bar shows value against this budget
-  const ShareBar({super.key, required this.label, required this.value, required this.max, this.leading, this.budget});
+  final VoidCallback? onTap;
+  const ShareBar({super.key, required this.label, required this.value, required this.max, this.leading, this.budget, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -638,7 +640,10 @@ class ShareBar extends StatelessWidget {
     final f = b != null
         ? (value / b).clamp(0.0, 1.0).toDouble()
         : (max == 0 ? 0.0 : (value / max).clamp(0.0, 1.0).toDouble());
-    return Padding(
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(children: [
         if (leading != null) ...[leading!, const SizedBox(width: 12)],
@@ -667,7 +672,9 @@ class ShareBar extends StatelessWidget {
             ),
           ]),
         ),
+        if (onTap != null) ...[const SizedBox(width: 6), const Icon(Icons.chevron_right, color: C.muted, size: 20)],
       ]),
+    ),
     );
   }
 }

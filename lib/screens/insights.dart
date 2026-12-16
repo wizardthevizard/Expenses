@@ -6,6 +6,7 @@ import '../data/models.dart';
 import '../data/repo.dart';
 import '../ui/tokens.dart';
 import '../ui/widgets.dart';
+import 'filtered_txns.dart';
 
 class _ID {
   final int spent;
@@ -130,6 +131,14 @@ class _InsightsScreenState extends State<InsightsScreen> {
                       max: maxCat,
                       leading: CategoryBadge(iconFor(d.cats[c.categoryId]?.icon ?? 'other'), size: 34),
                       budget: d.catBudgets[c.categoryId],
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => FilteredTxnsScreen(
+                          title: d.cats[c.categoryId]?.name ?? 'Uncategorised',
+                          month: _month,
+                          categoryId: c.categoryId,
+                          uncategorised: c.categoryId == null,
+                        ),
+                      )),
                     ),
                 ]),
               ),
@@ -145,6 +154,13 @@ class _InsightsScreenState extends State<InsightsScreen> {
                       value: e.value,
                       max: maxFor,
                       leading: Avatar(person: d.people[e.key], size: 34),
+                      onTap: () => Navigator.of(context).push(MaterialPageRoute(
+                        builder: (_) => FilteredTxnsScreen(
+                          title: 'Spent for ${d.people[e.key]?.name ?? 'someone'}',
+                          month: _month,
+                          forPersonId: e.key,
+                        ),
+                      )),
                     ),
                 ]),
               ),
